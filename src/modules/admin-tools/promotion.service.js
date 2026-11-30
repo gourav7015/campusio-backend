@@ -1,14 +1,14 @@
-import { StudentEnrolment, Student, Section, ClassModel, AcademicYear, User, Session } from '../../models/index.js';
+import { StudentEnrolment, Student, Section, ClassModel, AcademicYear, User, Session, PlacementDraft } from '../../models/index.js';
 import { notFound, bad, conflict } from '../../core/utils.js';
 import { autoAssignForEnrolment } from '../finance/finance.service.js';
 import { classSpan } from '../../services/yearSpan.js';
 import { classProgress, activeInYear } from '../promotion/progress.service.js';
 import { classStructure, classReadiness, sectionGaps } from '../structure/class-structure.service.js';
 
-const ACTIONS = ['promote', 'retain', 'complete', 'transfer_out', 'withdraw'];
+export const ACTIONS = ['promote', 'retain', 'complete', 'transfer_out', 'withdraw'];
 const STATUS = { promote: 'promoted', retain: 'retained', complete: 'completed', transfer_out: 'transferred_out', withdraw: 'withdrawn' };
 
-async function years(tenantId, fromYearId, toYearId) {
+export async function years(tenantId, fromYearId, toYearId) {
   const [from, to] = await Promise.all([AcademicYear.findOne({ _id: fromYearId, tenantId }), AcademicYear.findOne({ _id: toYearId, tenantId })]);
   if (!from || !to) throw notFound('Academic year not found');
   if (String(from._id) === String(to._id)) throw bad('Choose two different academic years');
@@ -39,23 +39,36 @@ export async function preview(tenantId, { fromYearId, toYearId, classIds }, toda
   const used = new Map(); // section -> planned count
   const existing = await StudentEnrolment.aggregate([{ $match: { tenantId, yearId: to._id, status: 'active' } }, { $group: { _id: '$sectionId', n: { $sum: 1 } } }]);
   existing.forEach((e) => used.set(String(e._id), e.n));
+  const drafts = new Map((await PlacementDraft.find({ tenantId, toYearId: to._id, enrolmentId: { $in: enrols.map((e) => e._id) } }).lean()).map((d) => [String(d.enrolmentId), d]));
   const CT = new Map((await classStructure(tenantId, to._id)).classes.flatMap((c) => c.sections.map((x) => [String(x.id), x.classTeacher?.name])));
   const items = [];
   const sorted = enrols.filter((e) => students.has(String(e.studentId))).sort((a, b) => students.get(String(a.studentId)).name.localeCompare(students.get(String(b.studentId)).name));
   for (const e of sorted) {
     const cur = CL.get(String(e.classId));
-    const { next, needsStream } = nextClassFor(classes, cur);
-    const action = next ? 'promote' : 'complete';
+    const { next, atNext, needsStream } = nextClassFor(classes, cur);
+    const draft = drafts.get(String(e._id));
+    const action = !next ? 'complete' : draft?.action && draft.action !== 'promote' ? draft.action : 'promote';
     const span = classSpan(from, e.classId);
     const item = { classId: e.classId, sessionEnds: span.endDate, notices: span.endDate >= today ? [`This class's session runs to ${span.endDate}`] : [], enrolmentId: e._id, studentId: e.studentId, name: students.get(String(e.studentId)).name, admissionNo: students.get(String(e.studentId)).admissionNo, fromClass: cur?.name, fromSection: FS.get(String(e.sectionId))?.name, action, warnings: [] };
+    if (action === 'retain') {
+      const keep = draft.toSectionId && toSecs.find((x) => String(x._id) === String(draft.toSectionId) && String(x.classId) === String(e.classId));
+      item.toClassId = e.classId; item.toClass = cur?.name;
+      if (keep) { item.toSectionId = keep._id; item.toSection = keep.name; used.set(String(keep._id), (used.get(String(keep._id)) || 0) + 1); }
+    }
     if (action === 'promote') {
-      const candidates = toSecs.filter((s) => String(s.classId) === String(next._id));
-      const sameName = candidates.find((s) => s.name === FS.get(String(e.sectionId))?.name && (used.get(String(s._id)) || 0) < s.capacity);
-      const pick = sameName || [...candidates].sort((a, b) => (used.get(String(a._id)) || 0) / a.capacity - (used.get(String(b._id)) || 0) / b.capacity).find((s) => (used.get(String(s._id)) || 0) < s.capacity);
-      item.toClassId = next._id; item.toClass = next.name;
-      if (needsStream) item.warnings.push('Choose this student\'s stream: Medical, Non-Medical, Commerce or Arts (pick the section)');
+      // a student who has to choose a stream is never put in one on the system's guess: the office records the student's choice on the placement board, and until then nobody is placed
+      let dest = next;
+      if (needsStream) dest = (draft?.toSectionId && atNext.find((c) => toSecs.some((x) => String(x._id) === String(draft.toSectionId) && String(x.classId) === String(c._id)))) || (draft?.stream && atNext.find((c) => c.stream === draft.stream)) || null;
+      const candidates = dest ? toSecs.filter((s) => String(s.classId) === String(dest._id)) : [];
+      const chosen = needsStream && draft?.toSectionId ? candidates.find((s) => String(s._id) === String(draft.toSectionId)) : null;
+      const sameName = !needsStream && candidates.find((s) => s.name === FS.get(String(e.sectionId))?.name && (used.get(String(s._id)) || 0) < s.capacity);
+      const pick = chosen || sameName || (needsStream ? null : [...candidates].sort((a, b) => (used.get(String(a._id)) || 0) / a.capacity - (used.get(String(b._id)) || 0) / b.capacity).find((s) => (used.get(String(s._id)) || 0) < s.capacity));
+      if (dest) { item.toClassId = dest._id; item.toClass = dest.name; }
+      item.needsStream = needsStream;
+      if (needsStream && !dest) item.warnings.push('Not placed yet: record this student\'s choice of stream and section on the placement board');
+      else if (needsStream && !pick) item.warnings.push(`Chose ${dest.name}: pick the section on the placement board`);
       if (pick) { item.toSectionId = pick._id; item.toSection = pick.name; used.set(String(pick._id), (used.get(String(pick._id)) || 0) + 1); }
-      else item.warnings.push(candidates.length ? `No room in ${next.name} sections` : `No sections created for ${next.name} in ${to.name}`);
+      else if (dest && !needsStream) item.warnings.push(candidates.length ? `No room in ${next.name} sections` : `No sections created for ${next.name} in ${to.name}`);
     }
     items.push(item);
   }
@@ -153,6 +166,7 @@ export async function commit(ctx, { fromYearId, toYearId, items, confirm, closeF
     }
   }
   } catch (err) { await StudentEnrolment.deleteMany({ _id: { $in: created }, tenantId }); await undo(); throw err; }
+  await PlacementDraft.deleteMany({ tenantId, enrolmentId: { $in: items.map((i) => i.enrolmentId) } }); // the plan has been carried out
   if (makeCurrent) { await AcademicYear.updateMany({ tenantId }, { isCurrent: false }); to.isCurrent = true; to.status = 'active'; await to.save(); }
   if (closeFromYear) { from.status = 'closed'; from.isCurrent = false; await from.save(); }
   return { ...result, fromYear: from.name, toYear: to.name };

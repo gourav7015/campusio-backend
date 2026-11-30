@@ -224,6 +224,18 @@ export const StudentEnrolment = model('StudentEnrolment', (() => {
   return s;
 })());
 
+/** A saved plan for one student's move into the next year, made before the promotion is committed (for example which stream and section a Class 10 student chose for Class 11). Removed when the promotion is committed. */
+export const PlacementDraft = model('PlacementDraft', (() => {
+  const s = new Schema({
+    tenantId: tenant, fromYearId: ref('AcademicYear', { required: true }), toYearId: ref('AcademicYear', { required: true, index: true }),
+    enrolmentId: ref('StudentEnrolment', { required: true }), studentId: ref('Student', { required: true }), classId: ref('Class', { required: true }),
+    action: { type: String, enum: ['promote', 'retain', 'transfer_out', 'withdraw'], default: 'promote' },
+    stream: { type: String, enum: ['medical', 'non_medical', 'commerce', 'arts'] }, toSectionId: ref('Section'), by: ref('User'),
+  }, opts);
+  s.index({ tenantId: 1, enrolmentId: 1, toYearId: 1 }, { unique: true });
+  return s;
+})());
+
 export const TransferRecord = model('TransferRecord', new Schema({
   tenantId: tenant, studentId: ref('Student', { required: true, index: true }),
   fromEnrolmentId: ref('StudentEnrolment'), toEnrolmentId: ref('StudentEnrolment'),

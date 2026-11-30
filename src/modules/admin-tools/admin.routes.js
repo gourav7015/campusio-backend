@@ -9,6 +9,7 @@ import * as imp from './imports.service.js';
 import * as xp from './exports.service.js';
 import { classProgress } from '../promotion/progress.service.js';
 import { undoMove } from '../promotion/undo.service.js';
+import * as placement from '../promotion/placement.service.js';
 import { overview } from '../attendance/attendance.service.js';
 
 const id = z.string().regex(/^[a-f0-9]{24}$/i);
@@ -45,6 +46,14 @@ r.post('/promotions/undo', async (req, res) => {
   const { enrolmentId } = parse(z.object({ enrolmentId: id }), req.body);
   const out = await undoMove(req.ctx, enrolmentId);
   await audit(req, 'promotion.undone', 'Student', out.studentId, `Put ${out.name || 'a student'} back in the class they were moved from`);
+  res.json(out);
+});
+// the placement board: where a class chooses its next class (Class 10 into a Class 11 stream), saved as a draft before the promotion
+r.get('/promotions/placement', async (req, res) => res.json(await placement.board(req.ctx, parse(z.object({ fromYearId: id, toYearId: id }), req.query))));
+r.put('/promotions/placement', async (req, res) => {
+  const body = parse(promoBody.omit({ classIds: true }).extend({ entries: z.array(z.object({ enrolmentId: id, action: z.enum(['promote', 'retain', 'transfer_out', 'withdraw']).optional(), stream: z.enum(['medical', 'non_medical', 'commerce', 'arts']).optional(), toSectionId: id.optional(), clear: z.boolean().optional() })).min(1).max(3000) }), req.body);
+  const out = await placement.save(req.ctx, body);
+  await audit(req, 'promotion.placement_saved', 'AcademicYear', body.toYearId, `Saved the placement of ${out.saved} students for the next year (draft)`);
   res.json(out);
 });
 r.post('/promotions/preview', async (req, res) => res.json(await promo.preview(req.tenantId, parse(promoBody, req.body), req.ctx.today)));
