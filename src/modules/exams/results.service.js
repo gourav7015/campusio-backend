@@ -56,25 +56,35 @@ export async function performance(ctx, { examId } = {}) {
   const previous = latest ? cards[cards.indexOf(latest) - 1] : null;
   // one examination, or (examId=all) the average of each subject over every examination, and the grades of all of them
   const counted = all ? cards : latest ? [latest] : [];
-  const bySubject = new Map(); const gradeCounts = {};
+  const bySubject = new Map();
   counted.forEach((c) => c.snapshot.subjects.forEach((s) => {
-    if (s.grade) gradeCounts[s.grade] = (gradeCounts[s.grade] || 0) + 1;
     if (s.percentage == null) return;
     const k = s.code || s.subject; const x = bySubject.get(k) || { subject: s.subject, sum: 0, n: 0, grade: s.grade };
     x.sum += s.percentage; x.n += 1; x.grade = s.grade; bySubject.set(k, x);
   }));
   const subjectWise = [...bySubject.values()].map((x) => ({ subject: x.subject, percentage: all ? round1(x.sum / x.n) : x.sum, grade: x.grade }));
-  const improvement = latest && previous ? latest.snapshot.subjects.filter((s) => s.percentage != null).map((s) => {
-    const prev = previous.snapshot.subjects.find((p) => p.code === s.code);
+  // improvement: one test against the test before it; "all examinations" compares the latest with the first, so the change over the whole year shows
+  const from = all ? (cards.length > 1 ? cards[0] : null) : previous;
+  const to = all ? cards[cards.length - 1] : latest;
+  const improvement = from && to && from !== to ? to.snapshot.subjects.filter((s) => s.percentage != null).map((s) => {
+    const prev = from.snapshot.subjects.find((p) => p.code === s.code);
     return prev?.percentage != null ? { subject: s.subject, latest: s.percentage, previous: prev.percentage, change: round1(s.percentage - prev.percentage) } : null;
   }).filter(Boolean) : [];
+  const compare = from && to && from !== to ? { from: from.snapshot.exam.name, to: to.snapshot.exam.name } : null;
+  // each subject across every published test, so a student can follow one subject over the year
+  const series = new Map();
+  for (const c of cards) for (const s of c.snapshot.subjects) {
+    if (s.percentage == null) continue;
+    const k = s.code || s.subject; const x = series.get(k) || { key: k, subject: s.subject, points: [] };
+    x.points.push({ exam: c.snapshot.exam.name, examId: c.examId, percentage: s.percentage, obtained: s.obtained, max: s.max, grade: s.grade }); series.set(k, x);
+  }
   const recs = await submittedRecords(ctx.tenantId, { studentId: ctx.student._id, yearId: ctx.year._id });
   const by = new Map();
   recs.forEach((r) => { const k = r.date.slice(0, 7); if (!by.has(k)) by.set(k, []); by.get(k).push(r); });
   const attendanceTrend = [...by.keys()].sort().map((month) => ({ month, percentage: summarize(by.get(month), ctx.settings).percentage }));
   return {
     trend, latestExam: all ? { id: 'all', name: 'All examinations' } : latest ? { id: latest.examId, name: latest.snapshot.exam.name } : null, subjectWise,
-    gradeDistribution: Object.entries(gradeCounts).map(([grade, count]) => ({ grade, count })), attendanceTrend, improvement,
+    attendanceTrend, improvement, compare, subjectSeries: [...series.values()],
     exams: cards.map((c) => ({ id: c.examId, name: c.snapshot.exam.name })),
   };
 }

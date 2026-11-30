@@ -18,6 +18,7 @@ import { balances as leaveBalances } from '../leave/leave.service.js';
 import { teacherPay } from '../payroll/payroll.service.js';
 import { personAttendance } from '../staff-attendance/staff-attendance.service.js';
 
+import { pendingTests } from '../exams/classTests.js';
 const mean = (a) => (a.length ? round1(a.reduce((x, y) => x + y, 0) / a.length) : null);
 const mk = (rows) => new Map(rows.map((r) => [String(r._id), r]));
 const by = (rows, key) => { const m = new Map(); for (const r of rows) { const k = String(r[key]); if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return m; };
@@ -57,13 +58,15 @@ export async function sectionInsight(ctx, sectionId) {
   const todayRecs = session ? await AttendanceRecord.find({ sessionId: session._id }).select('status').lean() : [];
   const last30 = zeroCounts();
   for (const r of await sessionCounts(ctx.tenantId, { sectionId, date: { $gte: addDays(ctx.today, -30) } })) addCounts(last30, r.counts);
-  const [scores, loans, riders] = await Promise.all([
+  const [scores, loans, riders, tests] = await Promise.all([
     latestScores(ctx, [section._id]),
     LibraryIssue.countDocuments({ tenantId: ctx.tenantId, borrowerType: 'student', borrowerId: { $in: studentIds }, status: 'issued' }),
     StudentTransport.countDocuments({ tenantId: ctx.tenantId, studentId: { $in: studentIds } }),
+    pendingTests(ctx, section._id),
   ]);
   const sc = [...scores.values()].filter((x) => x != null);
   return {
+    tests, // every test of this class not published yet, whoever set it
     periodWise: !!ctx.settings.attendance?.periodWise, // the school takes attendance period by period too, so the class page shows the "By period" tab
     sectionId, className: cls?.name, section: section.name, room: section.room, capacity: section.capacity, students: studentIds.length, classTeacher: ct?.teacherId?.name || null,
     attendanceToday: session ? { status: session.status, ...sessionTotals(todayRecs) } : { status: 'not_marked' },
@@ -271,13 +274,14 @@ export async function studentOverview(ctx, studentId) {
   const [section, cls] = enr ? await Promise.all([Section.findById(enr.sectionId).lean(), ClassModel.findById(enr.classId).lean()]) : [];
   const recs = await submittedRecords(ctx.tenantId, { studentId, yearId: ctx.year._id });
   const heat = await studentHeatmap({ ...ctx, student: { _id: student._id } });
-  const [cards, hw, fees, issues, bus, remarks] = await Promise.all([
+  const [cards, hw, fees, issues, bus, remarks, tests] = await Promise.all([
     ReportCard.find({ tenantId: ctx.tenantId, studentId, isCurrent: true }).sort({ publishedAt: 1 }).lean(),
     enr ? Homework.find({ tenantId: ctx.tenantId, sectionId: enr.sectionId, status: 'published' }).sort({ dueDate: -1 }).limit(25).populate('subjectId', 'name').populate('teacherId', 'name').lean() : [],
     studentAccount(ctx.tenantId, studentId, ctx.today),
     LibraryIssue.find({ tenantId: ctx.tenantId, borrowerType: 'student', borrowerId: studentId }).sort({ issuedOn: -1 }).limit(40).populate('bookId', 'title author').lean(),
     busOfStudent(ctx.tenantId, studentId),
     StudentRemark.find({ tenantId: ctx.tenantId, studentId }).sort({ createdAt: -1 }).limit(20).populate('teacherId', 'name').lean(),
+    enr && String(enr.yearId) === String(ctx.year._id) ? pendingTests(ctx, enr.sectionId) : [],
   ]);
   const monthly = new Map();
   for (const r of recs) { const m = r.date.slice(0, 7); if (!monthly.has(m)) monthly.set(m, []); monthly.get(m).push(r); }
@@ -297,6 +301,7 @@ export async function studentOverview(ctx, studentId) {
     attendance: { ...summarize(recs, ctx.settings), periodWise, periods, earlier, days: periodWise ? [] : heat.days, byMonth: [...monthly.entries()].sort().map(([month, v]) => ({ month, percentage: summarize(v, ctx.settings).percentage, absent: summarize(v, ctx.settings).absent })) },
     exams: cards.map((c) => ({ id: c.examId, exam: c.snapshot.exam.name, type: c.snapshot.exam.type, publishedAt: c.publishedAt, percentage: c.snapshot.percentage, grade: c.snapshot.grade, result: c.snapshot.resultStatus, obtained: c.snapshot.totalObtained, max: c.snapshot.totalMax,
       subjects: c.snapshot.subjects.map((s) => ({ subject: s.subject, components: s.components, obtained: s.obtained, max: s.max, percentage: s.percentage, grade: s.grade, absent: s.absent, passed: s.passed })) })),
+    tests, // the tests this student has coming or waiting for marks
     homework: hw.map((h) => ({ id: h._id, title: h.title, subject: h.subjectId?.name, teacher: h.teacherId?.name, assignedDate: h.assignedDate, dueDate: h.dueDate, type: h.type })),
     fees, bus,
     library: issues.map((i) => ({ id: i._id, title: i.bookId?.title, author: i.bookId?.author, issuedOn: i.issuedOn, dueDate: i.dueDate, returnedOn: i.returnedOn, status: i.status, overdue: i.status === 'issued' && i.dueDate < ctx.today, fine: i.fineAmount })),

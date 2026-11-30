@@ -14,6 +14,7 @@ import { effectiveStatus, teacherTab } from '../homework/homework.service.js';
 import { teacherExamList } from '../exams/marks.service.js';
 import { teacherPerformance } from '../../services/analytics.js';
 import { listFor } from '../comms/announcements.service.js';
+import { pendingTests } from '../exams/classTests.js';
 
 const mk = (a) => new Map(a.map((x) => [String(x._id), x]));
 
@@ -53,12 +54,13 @@ export async function classOverview(ctx, sectionId) {
   assertSection(ctx, sectionId);
   const section = await Section.findOne({ _id: sectionId, tenantId: ctx.tenantId });
   if (!section) throw notFound('Section not found');
-  const [cls, ct, studentCount, session, nextExam, hw] = await Promise.all([
+  const [cls, ct, studentCount, session, tests, hw] = await Promise.all([
     ClassModel.findById(section.classId), ClassTeacherAssignment.findOne({ tenantId: ctx.tenantId, sectionId, open: true }).populate('teacherId', 'name'),
     StudentEnrolment.countDocuments({ tenantId: ctx.tenantId, sectionId, status: 'active' }), AttendanceSession.findOne({ tenantId: ctx.tenantId, sectionId, date: ctx.today }),
-    ExaminationSubject.find({ tenantId: ctx.tenantId, classId: section.classId, date: { $gte: ctx.today } }).sort({ date: 1 }).limit(1).populate('subjectId', 'name').populate('examId', 'name schedulePublished'),
+    pendingTests(ctx, sectionId),
     Homework.find({ tenantId: ctx.tenantId, sectionId, teacherId: ctx.teacher._id, status: 'published', dueDate: { $gte: ctx.today } }).countDocuments(),
   ]);
+  const nextTest = tests.find((t) => t.stage === 'upcoming') || null;
   const week = await teacherWeek({ tenantId: ctx.tenantId, yearId: ctx.year._id, teacherId: ctx.teacher._id, date: ctx.today, today: ctx.today, tz: ctx.settings.timezone, periodWiseOn: (d) => modeOn(ctx.settings.attendance, d) });
   const upcoming = week.flatMap((d) => d.rows.filter((r) => String(r.sectionId) === String(sectionId) && (d.date > ctx.today || (d.date === ctx.today && ['upcoming', 'next', 'current'].includes(r.status)))));
   const subjects = ctx.scope.assignments.filter((a) => String(a.sectionId) === String(sectionId));
@@ -67,7 +69,7 @@ export async function classOverview(ctx, sectionId) {
     sectionId, className: cls?.name, section: section.name, room: section.room, yearName: ctx.year.name, classTeacher: ct?.teacherId?.name || null, isClassTeacher: ctx.scope.classTeacherSectionIds.includes(String(sectionId)),
     subjects: subjects.map((s) => ({ id: s.subjectId, name: subjDocs.get(String(s.subjectId))?.name })), studentCount, capacity: section.capacity,
     attendanceToday: session ? session.status : 'not_marked', nextPeriod: upcoming[0] || null,
-    upcomingExam: nextExam[0] && nextExam[0].examId?.schedulePublished ? { exam: nextExam[0].examId.name, subject: nextExam[0].subjectId?.name, date: nextExam[0].date } : null, activeHomework: hw,
+    upcomingExam: nextTest ? { exam: nextTest.exam, subject: nextTest.subject, date: nextTest.date } : null, tests: tests.slice(0, 6), activeHomework: hw,
   };
 }
 
@@ -114,7 +116,7 @@ async function fullFile(ctx, student, enr) {
   return {
     personal: { dob: student.dob, admissionDate: student.admissionDate, bloodGroup: student.bloodGroup, emergencyContact: student.emergencyContact || null },
     guardians: (student.guardians || []).map((g) => ({ name: g.name, relationship: g.relationship, phone: g.phone, email: g.email })),
-    bus: m.profile.bus, summary: m.summary, exams: m.exams, subjectAverages: m.subjectAverages, pending,
+    bus: m.profile.bus, summary: m.summary, exams: m.exams, subjectAverages: m.subjectAverages, pending, tests: await pendingTests(ctx, enr.sectionId),
   };
 }
 
@@ -261,6 +263,10 @@ export async function dashboard(ctx) {
   const next = rows.find((r) => ['current', 'next'].includes(r.status));
   const examStatusCount = (s) => exams.filter((e) => e.status === s).length;
   const upcomingExams = exams.filter((e) => e.date && e.date >= today).slice(0, 5);
+  // as class teacher: every test of the class that the other subject teachers set or the school set, so nothing about one's own class goes unseen
+  const ctNames = new Map((await Section.find({ tenantId, _id: { $in: scope.classTeacherSectionIds } }).populate('classId', 'name').select('name classId').lean()).map((x) => [String(x._id), `${x.classId?.name || ''} ${x.name}`.trim()]));
+  const classTests = (await Promise.all(scope.classTeacherSectionIds.map(async (id) => (await pendingTests(ctx, id)).map((t) => ({ ...t, sectionId: id, section: ctNames.get(String(id)) }))))).flat()
+    .filter((t) => t.teacher !== ctx.teacher.name).slice(0, 8);
   return {
     // what is still missing in the classes this teacher is class teacher of (a subject nobody has been assigned to teach)
     classGaps: await gapsForSections(tenantId, year._id, scope.classTeacherSectionIds),
@@ -276,6 +282,7 @@ export async function dashboard(ctx) {
       overdue: published.filter((h) => h.dueDate < today && h.dueDate >= addDays(today, -14)).length,
     },
     exams: {
+      classTests,
       upcoming: upcomingExams, awaitingSubmission: exams.filter((e) => ['not_started', 'draft'].includes(e.status)).length, returned: examStatusCount('returned'),
       completed: exams.filter((e) => ['approved', 'published'].includes(e.status)).length, deadlines: exams.filter((e) => e.deadline && ['not_started', 'draft', 'returned'].includes(e.status)).sort((a, b) => a.deadline.localeCompare(b.deadline)).slice(0, 5),
     },

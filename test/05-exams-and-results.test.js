@@ -323,7 +323,18 @@ describe('examinations with configurable mark fields → approval → publish �
     expect(all.subjectWise.length).toBeGreaterThanOrEqual(1);
     const one = (await api().get(`/api/student/performance?examId=${s.latestExam.id}`).set(W.studentLogins[0].h)).body;
     expect(one.latestExam.id).toBe(s.latestExam.id);
-    expect(Object.values(all.gradeDistribution).reduce((n, g) => n + g.count, 0)).toBeGreaterThanOrEqual(Object.values(one.gradeDistribution).reduce((n, g) => n + g.count, 0));
+    expect(all).not.toHaveProperty('gradeDistribution');
+    // each subject across every test, so one subject can be followed over the year
+    expect(all.subjectSeries.length).toBeGreaterThanOrEqual(1);
+    expect(all.subjectSeries[0].points.length).toBeGreaterThanOrEqual(1);
+    // what changed: "all examinations" compares the latest test with the first; one test compares with the one before it; the first test has nothing to compare with
+    if (s.exams.length > 1) {
+      expect(all.compare).toMatchObject({ from: s.exams[0].name, to: s.exams[s.exams.length - 1].name });
+      expect(one.compare).toMatchObject({ from: s.exams[s.exams.length - 2].name, to: s.exams[s.exams.length - 1].name });
+      const first = (await api().get(`/api/student/performance?examId=${s.exams[0].id}`).set(W.studentLogins[0].h)).body;
+      expect(first.compare).toBeNull();
+      expect(first.improvement).toEqual([]);
+    }
   });
 
   it('School Admin: pick a class, see the exams held and every student\'s performance across them, ranked; teacher-made tests count too', async () => {
