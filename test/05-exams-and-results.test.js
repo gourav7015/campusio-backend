@@ -317,6 +317,14 @@ describe('examinations with configurable mark fields → approval → publish �
     expect(t.subjectTrend.map((s) => s.subject)).toEqual(['Mathematics']);
     const s = (await api().get('/api/student/performance').set(W.studentLogins[0].h)).body;
     expect(s.trend.length).toBeGreaterThanOrEqual(1);
+    // beside each test: how the section did (numbers only), so the page can draw the class line and the student's rank
+    for (const t of s.trend) {
+      expect(t).toHaveProperty('classAverage'); expect(t).toHaveProperty('highest'); expect(t).toHaveProperty('rank'); expect(t).toHaveProperty('takers');
+      if (t.classAverage != null) { expect(t.takers).toBeGreaterThanOrEqual(2); expect(t.highest).toBeGreaterThanOrEqual(t.percentage); expect(t.rank).toBeGreaterThanOrEqual(1); expect(t.rank).toBeLessThanOrEqual(t.takers); }
+    }
+    expect(s.trend.some((t) => t.classAverage != null)).toBe(true); // the section has other students with published results
+    for (const x of s.subjectSeries) for (const p of x.points) { expect(p).toHaveProperty('classAverage'); expect(JSON.stringify(p)).not.toMatch(/studentId|name/i); }
+    expect(JSON.stringify(s)).not.toMatch(/studentId/);
     // "All examinations": each subject's average over every published examination, and the grades of all of them
     const all = (await api().get('/api/student/performance?examId=all').set(W.studentLogins[0].h)).body;
     expect(all.latestExam).toMatchObject({ id: 'all', name: 'All examinations' });

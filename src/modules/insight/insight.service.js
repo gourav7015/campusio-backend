@@ -19,6 +19,7 @@ import { teacherPay } from '../payroll/payroll.service.js';
 import { personAttendance } from '../staff-attendance/staff-attendance.service.js';
 
 import { pendingTests } from '../exams/classTests.js';
+import { peerStats, subjectKey } from '../exams/peerStats.js';
 const mean = (a) => (a.length ? round1(a.reduce((x, y) => x + y, 0) / a.length) : null);
 const mk = (rows) => new Map(rows.map((r) => [String(r._id), r]));
 const by = (rows, key) => { const m = new Map(); for (const r of rows) { const k = String(r[key]); if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return m; };
@@ -215,10 +216,12 @@ export async function studentMarks(ctx, studentId) {
     const same = peers.filter((p) => String(p.examId) === String(c.examId) && String(p.classId) === String(c.classId));
     return same.length ? 1 + same.filter((p) => (p.snapshot?.percentage ?? 0) > (c.snapshot.percentage ?? 0)).length : null;
   };
+  const sec = await peerStats(ctx.tenantId, cards); // the section's average and best score, numbers only
   const exams = cards.map((c) => ({
     id: c.examId, exam: c.snapshot.exam?.name, type: c.snapshot.exam?.type, date: examDates.get(String(c.examId))?.startDate || c.snapshot.exam?.startDate, publishedAt: c.publishedAt, percentage: c.snapshot.percentage, grade: c.snapshot.grade, result: c.snapshot.resultStatus,
     obtained: c.snapshot.totalObtained, max: c.snapshot.totalMax, rank: rankIn(c), outOf: peers.filter((p) => String(p.examId) === String(c.examId) && String(p.classId) === String(c.classId)).length,
-    subjects: (c.snapshot.subjects || []).map((x) => ({ subject: x.subject, components: x.components, obtained: x.obtained, max: x.max, percentage: x.percentage, grade: x.grade, absent: x.absent, passed: x.passed })),
+    classAverage: sec.get(String(c.examId))?.classAverage ?? null, highest: sec.get(String(c.examId))?.highest ?? null,
+    subjects: (c.snapshot.subjects || []).map((x) => { const q = sec.get(String(c.examId))?.subjects?.[subjectKey(x)]; return { subject: x.subject, components: x.components, obtained: x.obtained, max: x.max, percentage: x.percentage, grade: x.grade, absent: x.absent, passed: x.passed, classAverage: q?.classAverage ?? null, highest: q?.highest ?? null }; }),
   }));
   const bySubject = new Map();
   for (const e of exams) for (const x of e.subjects) if (x.percentage != null && !x.absent) { if (!bySubject.has(x.subject)) bySubject.set(x.subject, []); bySubject.get(x.subject).push(x.percentage); }
@@ -296,11 +299,13 @@ export async function studentOverview(ctx, studentId) {
       earlier = { ...summarize(reg, ctx.settings), until: reg.reduce((d, r) => (r.date > d ? r.date : d), ''), byMonth: [...by.entries()].sort().map(([month, v]) => ({ month, percentage: summarize(v, ctx.settings).percentage, absent: summarize(v, ctx.settings).absent })) };
     }
   }
+  const peers = await peerStats(ctx.tenantId, cards); // the section's average, best score and the student's rank (numbers only)
   return {
     profile: { id: student._id, name: student.name, admissionNo: student.admissionNo, className: cls?.name, section: section?.name, rollNo: enr?.rollNo, gender: student.gender, dob: student.dob, house: student.house, phone: student.phone, address: student.address, status: student.status, guardians: student.guardians },
     attendance: { ...summarize(recs, ctx.settings), periodWise, periods, earlier, days: periodWise ? [] : heat.days, byMonth: [...monthly.entries()].sort().map(([month, v]) => ({ month, percentage: summarize(v, ctx.settings).percentage, absent: summarize(v, ctx.settings).absent })) },
-    exams: cards.map((c) => ({ id: c.examId, exam: c.snapshot.exam.name, type: c.snapshot.exam.type, publishedAt: c.publishedAt, percentage: c.snapshot.percentage, grade: c.snapshot.grade, result: c.snapshot.resultStatus, obtained: c.snapshot.totalObtained, max: c.snapshot.totalMax,
-      subjects: c.snapshot.subjects.map((s) => ({ subject: s.subject, components: s.components, obtained: s.obtained, max: s.max, percentage: s.percentage, grade: s.grade, absent: s.absent, passed: s.passed })) })),
+    exams: cards.map((c) => { const p = peers.get(String(c.examId)); return { id: c.examId, exam: c.snapshot.exam.name, type: c.snapshot.exam.type, publishedAt: c.publishedAt, percentage: c.snapshot.percentage, grade: c.snapshot.grade, result: c.snapshot.resultStatus, obtained: c.snapshot.totalObtained, max: c.snapshot.totalMax,
+      classAverage: p?.classAverage ?? null, highest: p?.highest ?? null, rank: p?.rank ?? null, outOf: p?.takers ?? null,
+      subjects: c.snapshot.subjects.map((s) => ({ subject: s.subject, components: s.components, obtained: s.obtained, max: s.max, percentage: s.percentage, grade: s.grade, absent: s.absent, passed: s.passed, classAverage: p?.subjects?.[subjectKey(s)]?.classAverage ?? null, highest: p?.subjects?.[subjectKey(s)]?.highest ?? null })) }; }),
     tests, // the tests this student has coming or waiting for marks
     homework: hw.map((h) => ({ id: h._id, title: h.title, subject: h.subjectId?.name, teacher: h.teacherId?.name, assignedDate: h.assignedDate, dueDate: h.dueDate, type: h.type })),
     fees, bus,

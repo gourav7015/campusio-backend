@@ -30,10 +30,10 @@ export async function teacherPerformance(ctx) {
   const subjects = new Map((await Subject.find({ tenantId: ctx.tenantId }).select('name').lean()).map((s) => [String(s._id), s.name]));
   const en = new Map(exams.map((e) => [String(e._id), e]));
   const examIds = [...new Set(rows.map((r) => r.examId))].sort((a, b) => (en.get(a)?.startDate || '').localeCompare(en.get(b)?.startDate || ''));
-  const averageByExam = examIds.map((id) => ({ exam: en.get(id)?.name, average: mean(rows.filter((r) => r.examId === id).map((r) => r.pct)) }));
+  const averageByExam = examIds.map((id) => ({ examId: id, exam: en.get(id)?.name, average: mean(rows.filter((r) => r.examId === id).map((r) => r.pct)) }));
   const distribution = BUCKETS.map(([lo, hi]) => ({ range: `${lo}-${hi}`, count: rows.filter((r) => r.pct >= lo && r.pct <= hi + 0.999).length }));
   const subjectIds = [...new Set(rows.map((r) => r.subjectId))];
-  const subjectTrend = subjectIds.map((sid) => ({ subject: subjects.get(sid), points: examIds.map((id) => ({ exam: en.get(id)?.name, average: mean(rows.filter((r) => r.examId === id && r.subjectId === sid).map((r) => r.pct)) })).filter((p) => p.average != null) }));
+  const subjectTrend = subjectIds.map((sid) => ({ subject: subjects.get(sid), points: examIds.map((id) => ({ examId: id, exam: en.get(id)?.name, average: mean(rows.filter((r) => r.examId === id && r.subjectId === sid).map((r) => r.pct)) })).filter((p) => p.average != null) }));
 
   // per-student view (private to the teacher): average and attendance
   const byStudent = new Map();

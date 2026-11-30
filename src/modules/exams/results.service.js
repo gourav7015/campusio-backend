@@ -5,6 +5,7 @@ import { drawReportCard } from '../../services/documents/reportcard.js';
 import { notFound, daysBetween, round1 } from '../../core/utils.js';
 import { rollStatus } from '../../services/context.js';
 import { submittedRecords, summarize, studentCounts, summarizeCounts } from '../../services/attendance.js';
+import { peerStats } from './peerStats.js';
 
 const classIdsOf = (ctx) => [...new Set(ctx.enrolments.map((e) => String(e.classId)))];
 
@@ -50,7 +51,8 @@ export async function resultDetail(ctx, examId) {
 
 export async function performance(ctx, { examId } = {}) {
   const cards = await currentCards(ctx);
-  const trend = cards.map((c) => ({ exam: c.snapshot.exam.name, examId: c.examId, percentage: c.snapshot.percentage, grade: c.snapshot.grade }));
+  const peers = await peerStats(ctx.tenantId, cards); // the section's average, best score and the student's rank in each examination (numbers only)
+  const trend = cards.map((c) => { const p = peers.get(String(c.examId)); return { exam: c.snapshot.exam.name, examId: c.examId, percentage: c.snapshot.percentage, grade: c.snapshot.grade, classAverage: p?.classAverage ?? null, highest: p?.highest ?? null, rank: p?.rank ?? null, takers: p?.takers ?? null }; });
   const all = examId === 'all' && cards.length > 0; // every published examination of the year together
   const latest = (examId && cards.find((c) => String(c.examId) === String(examId))) || cards[cards.length - 1];
   const previous = latest ? cards[cards.indexOf(latest) - 1] : null;
@@ -76,7 +78,8 @@ export async function performance(ctx, { examId } = {}) {
   for (const c of cards) for (const s of c.snapshot.subjects) {
     if (s.percentage == null) continue;
     const k = s.code || s.subject; const x = series.get(k) || { key: k, subject: s.subject, points: [] };
-    x.points.push({ exam: c.snapshot.exam.name, examId: c.examId, percentage: s.percentage, obtained: s.obtained, max: s.max, grade: s.grade }); series.set(k, x);
+    const q = peers.get(String(c.examId))?.subjects?.[k];
+    x.points.push({ exam: c.snapshot.exam.name, examId: c.examId, percentage: s.percentage, obtained: s.obtained, max: s.max, grade: s.grade, classAverage: q?.classAverage ?? null, highest: q?.highest ?? null }); series.set(k, x);
   }
   const recs = await submittedRecords(ctx.tenantId, { studentId: ctx.student._id, yearId: ctx.year._id });
   const by = new Map();
