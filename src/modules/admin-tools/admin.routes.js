@@ -10,6 +10,7 @@ import * as xp from './exports.service.js';
 import { classProgress } from '../promotion/progress.service.js';
 import { undoMove } from '../promotion/undo.service.js';
 import * as placement from '../promotion/placement.service.js';
+import * as holding from '../promotion/holding.service.js';
 import { overview } from '../attendance/attendance.service.js';
 
 const id = z.string().regex(/^[a-f0-9]{24}$/i);
@@ -56,14 +57,22 @@ r.put('/promotions/placement', async (req, res) => {
   await audit(req, 'promotion.placement_saved', 'AcademicYear', body.toYearId, `Saved the placement of ${out.saved} students for the next year (draft)`);
   res.json(out);
 });
+// the waiting list: Class 10 students whose stream was not decided when the session moved
+r.get('/promotions/holding', async (req, res) => res.json(await holding.list(req.ctx)));
+r.put('/promotions/holding', async (req, res) => {
+  const body = parse(z.object({ entries: z.array(z.object({ enrolmentId: id, action: z.enum(['promote', 'retain', 'transfer_out', 'withdraw']).optional(), stream: z.enum(['medical', 'non_medical', 'commerce', 'arts']).optional(), toSectionId: id.optional(), clear: z.boolean().optional() })).min(1).max(500) }), req.body);
+  const out = await holding.place(req.ctx, body);
+  await audit(req, 'promotion.waiting_list', 'AcademicYear', String(req.ctx.year?._id || ''), `Waiting list: ${out.placed} placed in a class, ${out.left} leaving, ${out.saved} choices noted`);
+  res.json(out);
+});
 r.post('/promotions/preview', async (req, res) => res.json(await promo.preview(req.tenantId, parse(promoBody, req.body), req.ctx.today)));
 r.post('/promotions/commit', async (req, res) => {
   const body = parse(promoBody.extend({
     confirm: z.boolean(), closeFromYear: z.boolean().optional(), makeCurrent: z.boolean().optional(), acknowledgeGaps: z.boolean().optional(),
-    items: z.array(z.object({ enrolmentId: id, action: z.enum(['promote', 'retain', 'complete', 'transfer_out', 'withdraw']), toSectionId: id.optional() })).min(1).max(3000),
+    items: z.array(z.object({ enrolmentId: id, action: z.enum(['promote', 'retain', 'complete', 'transfer_out', 'withdraw', 'hold']), toSectionId: id.optional() })).min(1).max(3000),
   }), req.body);
   const out = await promo.commit(req.ctx, body);
-  await audit(req, 'promotion.committed', 'AcademicYear', body.toYearId, `Promotion ${out.fromYear} → ${out.toYear}: ${out.promoted} promoted, ${out.retained} repeating, ${out.completed} completed${body.classIds?.length ? ` (${body.classIds.length} chosen classes)` : ' (all classes)'}`, out);
+  await audit(req, 'promotion.committed', 'AcademicYear', body.toYearId, `The whole school moved ${out.fromYear} → ${out.toYear}: ${out.promoted} promoted, ${out.retained} repeating, ${out.completed} completed, ${out.waiting} waiting for a stream`, out);
   res.json(out);
 });
 

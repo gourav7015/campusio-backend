@@ -5,8 +5,8 @@ import { classSpan } from '../../services/yearSpan.js';
 import { classProgress, activeInYear } from '../promotion/progress.service.js';
 import { classStructure, classReadiness, sectionGaps } from '../structure/class-structure.service.js';
 
-export const ACTIONS = ['promote', 'retain', 'complete', 'transfer_out', 'withdraw'];
-const STATUS = { promote: 'promoted', retain: 'retained', complete: 'completed', transfer_out: 'transferred_out', withdraw: 'withdrawn' };
+export const ACTIONS = ['promote', 'retain', 'complete', 'transfer_out', 'withdraw', 'hold'];
+const STATUS = { promote: 'promoted', retain: 'retained', complete: 'completed', transfer_out: 'transferred_out', withdraw: 'withdrawn', hold: 'promoted' };
 
 export async function years(tenantId, fromYearId, toYearId) {
   const [from, to] = await Promise.all([AcademicYear.findOne({ _id: fromYearId, tenantId }), AcademicYear.findOne({ _id: toYearId, tenantId })]);
@@ -65,8 +65,8 @@ export async function preview(tenantId, { fromYearId, toYearId, classIds }, toda
       const pick = chosen || sameName || (needsStream ? null : [...candidates].sort((a, b) => (used.get(String(a._id)) || 0) / a.capacity - (used.get(String(b._id)) || 0) / b.capacity).find((s) => (used.get(String(s._id)) || 0) < s.capacity));
       if (dest) { item.toClassId = dest._id; item.toClass = dest.name; }
       item.needsStream = needsStream;
-      if (needsStream && !dest) item.warnings.push('Not placed yet: record this student\'s choice of stream and section on the placement board');
-      else if (needsStream && !pick) item.warnings.push(`Chose ${dest.name}: pick the section on the placement board`);
+      // a student who has not got a stream and section yet is not stopped here: they go on the waiting list and are placed after the session moves
+      if (needsStream && !pick) { item.action = 'hold'; item.holding = true; item.notices.push(dest ? `Chose ${dest.name}: waits for a section` : 'Waits for a stream'); }
       if (pick) { item.toSectionId = pick._id; item.toSection = pick.name; used.set(String(pick._id), (used.get(String(pick._id)) || 0) + 1); }
       else if (dest && !needsStream) item.warnings.push(candidates.length ? `No room in ${next.name} sections` : `No sections created for ${next.name} in ${to.name}`);
     }
@@ -79,15 +79,23 @@ export async function preview(tenantId, { fromYearId, toYearId, classIds }, toda
     readiness: await classReadiness(tenantId, to._id, [...new Set([...items.map((i) => i.toClassId), ...items.map((i) => i.classId)].filter(Boolean).map(String))]),
     // every class of the source year and where it stands, so it is clear which classes are in this promotion and which are left alone
     classes: progress.classes.map((c) => ({ classId: c.classId, className: c.className, status: c.status, statusLabel: c.statusLabel, endDate: c.endDate, sessionEnded: c.sessionEnded, waiting: c.waiting, moved: c.moved, inScope: (!chosen.size || chosen.has(String(c.classId))) && c.waiting > 0 })),
-    summary: { total: items.length, promote: items.filter((i) => i.action === 'promote').length, complete: items.filter((i) => i.action === 'complete').length, needsAttention: items.filter((i) => i.warnings.length).length },
+    summary: { total: items.length, promote: items.filter((i) => i.action === 'promote').length, hold: items.filter((i) => i.action === 'hold').length, complete: items.filter((i) => i.action === 'complete').length, needsAttention: items.filter((i) => i.warnings.length).length },
   };
 }
 
-export async function commit(ctx, { fromYearId, toYearId, items, confirm, closeFromYear, makeCurrent, acknowledgeGaps }) {
-  if (!confirm) throw bad('Review the preview and confirm the promotion');
+/**
+ * The whole school moves to the next session in one go: every class together, the old session closes and the new one becomes current in the same step.
+ * A Class 10 student whose stream is not decided yet goes on the waiting list (action 'hold'): their Class 10 record ends, no class is made in the new session
+ * until the office places them (see holding.service.js).
+ */
+export async function commit(ctx, { fromYearId, toYearId, items, confirm, acknowledgeGaps }) {
+  const closeFromYear = true; const makeCurrent = true;
+  if (!confirm) throw bad('Review the preview and confirm the move');
   const { tenantId } = ctx;
   const { from, to } = await years(tenantId, fromYearId, toYearId);
   const enrolments = new Map((await StudentEnrolment.find({ tenantId, _id: { $in: items.map((i) => i.enrolmentId) } })).map((e) => [String(e._id), e]));
+  const waitingInYear = await activeInYear(tenantId, from._id);
+  if (waitingInYear > items.length) throw conflict(`The whole school moves together, every class at once. ${waitingInYear - items.length} of the ${waitingInYear} students in ${from.name} are missing from this move.`);
   const sectionIds = [...new Set(items.map((i) => i.toSectionId).filter(Boolean))];
   const sections = new Map((await Section.find({ tenantId, yearId: to._id, _id: { $in: sectionIds }, status: 'active' })).map((s) => [String(s._id), s]));
   // validate everything before writing anything
@@ -98,6 +106,12 @@ export async function commit(ctx, { fromYearId, toYearId, items, confirm, closeF
     if (!e || String(e.yearId) !== String(from._id)) throw bad('An item does not belong to the source academic year');
     if (!ACTIONS.includes(it.action)) throw bad(`Unknown action ${it.action}`);
     if (e.status !== 'active') throw conflict('A student in the list has already been processed');
+    if (it.action === 'hold') {
+      const cls = await ClassModel.findOne({ _id: e.classId, tenantId }).lean();
+      const all = await ClassModel.find({ tenantId, status: 'active' }).lean();
+      if (!nextClassFor(all, cls).needsStream) throw bad(`${cls?.name || 'This class'} does not choose a stream, so its students cannot wait for one`);
+      continue;
+    }
     if (it.action === 'promote' || it.action === 'retain') {
       const sec = sections.get(String(it.toSectionId));
       if (!sec) throw bad('A destination section is missing or not in the target year');
@@ -112,7 +126,7 @@ export async function commit(ctx, { fromYearId, toYearId, items, confirm, closeF
     if (have + n > sec.capacity) throw conflict(`Section ${sec.name} would exceed its capacity (${have + n}/${sec.capacity})`);
   }
   const students = new Map((await Student.find({ tenantId, _id: { $in: [...enrolments.values()].map((e) => e.studentId) } }).select('name userId')).map((s) => [String(s._id), s]));
-  const result = { promoted: 0, retained: 0, completed: 0, transferredOut: 0, withdrawn: 0 };
+  const result = { promoted: 0, retained: 0, completed: 0, transferredOut: 0, withdrawn: 0, waiting: 0 };
   // roll numbers regenerated per destination section, alphabetical, continuing after any existing students
   const rolls = new Map();
   for (const [sid, list] of bySection) {
@@ -135,8 +149,6 @@ export async function commit(ctx, { fromYearId, toYearId, items, confirm, closeF
     const gaps = await sectionGaps(tenantId, to._id, [...sections.keys()]);
     if (gaps.length) throw conflict(`The next year is not fully set up for ${gaps.length} of the sections students are going into (${gaps.slice(0, 3).map((g) => `${g.section}: ${[g.noClassTeacher && 'no class teacher', g.subjectsWithoutTeacher.length && `no teacher for ${g.subjectsWithoutTeacher.join(', ')}`, g.noSubjects && 'no subjects'].filter(Boolean).join(', ')}`).join('; ')}${gaps.length > 3 ? '…' : ''}). Assign them on Subjects and teachers, or confirm to promote anyway.`, { code: 'NOT_READY', gaps });
   }
-  // a year may be closed only when nobody is left in it: classes that have not moved on are still running
-  if (closeFromYear) { const waiting = await activeInYear(tenantId, from._id); if (waiting > items.length) throw conflict(`${waiting - items.length} students of ${from.name} are still in classes that have not moved on, so ${from.name} cannot be closed yet`); }
   // claim every student atomically first, so the same enrolment cannot be moved twice (two people, or a repeated click); undone if any of it fails
   const claimed = [];
   const undo = async () => { if (claimed.length) await StudentEnrolment.updateMany({ _id: { $in: claimed }, tenantId }, { status: 'active', $unset: { endDate: 1 } }); };
@@ -147,12 +159,16 @@ export async function commit(ctx, { fromYearId, toYearId, items, confirm, closeF
     if (!r.modifiedCount) { await undo(); throw conflict('A student in the list has already been processed'); }
     claimed.push(e._id);
   }
-  const created = [];
+  const created = []; const held = [];
   try {
   for (const it of items) {
     const e = enrolments.get(String(it.enrolmentId));
     const stu = students.get(String(e.studentId));
-    if (it.action === 'promote' || it.action === 'retain') {
+    if (it.action === 'hold') {
+      const had = await PlacementDraft.exists({ tenantId, enrolmentId: e._id, toYearId: to._id });
+      await PlacementDraft.updateOne({ tenantId, enrolmentId: e._id, toYearId: to._id }, { $set: { held: true }, $setOnInsert: { fromYearId: from._id, studentId: e.studentId, classId: e.classId, action: 'promote', by: ctx.actorId } }, { upsert: true });
+      held.push({ id: e._id, had: !!had }); result.waiting++;
+    } else if (it.action === 'promote' || it.action === 'retain') {
       const sec = sections.get(String(it.toSectionId));
       const ne = await StudentEnrolment.create({ tenantId, studentId: e.studentId, yearId: to._id, classId: sec.classId, sectionId: sec._id, rollNo: rolls.get(String(it.enrolmentId)), startDate: to.startDate });
       created.push(ne._id);
@@ -165,8 +181,13 @@ export async function commit(ctx, { fromYearId, toYearId, items, confirm, closeF
       result[it.action === 'withdraw' ? 'withdrawn' : 'transferredOut']++;
     }
   }
-  } catch (err) { await StudentEnrolment.deleteMany({ _id: { $in: created }, tenantId }); await undo(); throw err; }
-  await PlacementDraft.deleteMany({ tenantId, enrolmentId: { $in: items.map((i) => i.enrolmentId) } }); // the plan has been carried out
+  } catch (err) {
+    await StudentEnrolment.deleteMany({ _id: { $in: created }, tenantId });
+    await PlacementDraft.deleteMany({ tenantId, enrolmentId: { $in: held.filter((h) => !h.had).map((h) => h.id) }, toYearId: to._id });
+    await PlacementDraft.updateMany({ tenantId, enrolmentId: { $in: held.filter((h) => h.had).map((h) => h.id) }, toYearId: to._id }, { $unset: { held: 1 } });
+    await undo(); throw err;
+  }
+  await PlacementDraft.deleteMany({ tenantId, enrolmentId: { $in: items.filter((i) => i.action !== 'hold').map((i) => i.enrolmentId) } }); // the plan has been carried out; a waiting student keeps theirs
   if (makeCurrent) { await AcademicYear.updateMany({ tenantId }, { isCurrent: false }); to.isCurrent = true; to.status = 'active'; await to.save(); }
   if (closeFromYear) { from.status = 'closed'; from.isCurrent = false; await from.save(); }
   return { ...result, fromYear: from.name, toYear: to.name };

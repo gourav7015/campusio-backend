@@ -231,6 +231,7 @@ export const PlacementDraft = model('PlacementDraft', (() => {
     enrolmentId: ref('StudentEnrolment', { required: true }), studentId: ref('Student', { required: true }), classId: ref('Class', { required: true }),
     action: { type: String, enum: ['promote', 'retain', 'transfer_out', 'withdraw'], default: 'promote' },
     stream: { type: String, enum: ['medical', 'non_medical', 'commerce', 'arts'] }, toSectionId: ref('Section'), by: ref('User'),
+    held: Boolean, // set when the session moved before this student's class was decided: the student is on the waiting list and has no class in the new session yet
   }, opts);
   s.index({ tenantId: 1, enrolmentId: 1, toYearId: 1 }, { unique: true });
   return s;

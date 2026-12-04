@@ -1,4 +1,4 @@
-import { StudentEnrolment, Student, StudentCharge, AttendanceRecord, ReportCard, Marks, User } from '../../models/index.js';
+import { StudentEnrolment, Student, StudentCharge, AttendanceRecord, ReportCard, Marks, User, AcademicYear } from '../../models/index.js';
 import { notFound, conflict, bad } from '../../core/utils.js';
 
 /**
@@ -10,6 +10,8 @@ export async function undoMove(ctx, enrolmentId) {
   const { tenantId } = ctx;
   const old = await StudentEnrolment.findOne({ _id: enrolmentId, tenantId });
   if (!old) throw notFound('Enrolment not found');
+  const oldYear = await AcademicYear.findOne({ _id: old.yearId, tenantId }).select('name status').lean();
+  if (oldYear?.status === 'closed') throw conflict(`${oldYear.name} is closed, so this student cannot be put back in it. To correct a wrong class, use Move section on the student's page; to remove them, use Withdraw.`);
   if (!['promoted', 'retained', 'completed'].includes(old.status)) throw bad('Only a student who was moved up, kept back or finished school can be put back');
   const student = await Student.findOne({ _id: old.studentId, tenantId });
   const next = old.status === 'completed' ? null : await StudentEnrolment.findOne({ tenantId, studentId: old.studentId, status: 'active', startDate: { $gte: old.startDate }, yearId: { $ne: old.yearId } }).sort({ startDate: 1 });
