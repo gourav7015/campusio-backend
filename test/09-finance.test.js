@@ -4,6 +4,8 @@ import { todayStr, addDays } from '../src/core/utils.js';
 import { StudentCharge } from '../src/models/index.js';
 
 const TODAY = todayStr('Asia/Kolkata');
+// the school year in these tests runs to March 2027: the months still to bill, counted from today (they were once written for November)
+const monthsLeft = () => { const out = []; let [y, m] = TODAY.slice(0, 7).split('-').map(Number); while (y * 12 + m <= 2027 * 12 + 3) { out.push(`${y}-${String(m).padStart(2, '0')}`); m += 1; if (m > 12) { m = 1; y += 1; } } return out; };
 
 describe('Finance portal: fee structures, billing, payments, receipts, reversals, concessions', () => {
   let root; let W; let fin; let structure; let sid; let sid2;
@@ -277,18 +279,19 @@ describe('Finance portal: fee structures, billing, payments, receipts, reversals
     const adm = await api().post('/api/school/students').set(W.h).send({ name: 'New Arrival', dob: '2013-09-09', sectionId: W.sec8B._id, guardians: [{ email: 'guardian@fixture.test', name: 'Parent Name', relationship: 'Father', phone: '9876543210' }] });
     expect(adm.body.billed).toBe(1);
     const nl = await login(adm.body.credentials.loginId, adm.body.credentials.temporaryPassword, 'student');
-    // joined mid-year (13 Nov): admission plus tuition for November to March only
+    // joined mid-year (today): admission plus tuition from this month to March only
     const fees = (await api().get('/api/student/fees').set(nl.h)).body;
-    expect(fees.totals).toMatchObject({ assigned: 1000, pending: 1000 });
-    expect(fees.charges.filter((c) => c.category === 'Tuition').map((c) => c.period)).toEqual(['2026-11', '2026-12', '2027-01', '2027-02', '2027-03']);
+    const left = monthsLeft();
+    expect(fees.totals).toMatchObject({ assigned: 500 + 100 * left.length, pending: 500 + 100 * left.length });
+    expect(fees.charges.filter((c) => c.category === 'Tuition').map((c) => c.period)).toEqual(left);
     // withdrawal: dues must be cleared or knowingly overridden
     const nid = adm.body.student._id;
-    expect((await api().get(`/api/school/students/${nid}/clearance`).set(W.h)).body).toMatchObject({ clear: false, pendingDues: 1000 });
+    expect((await api().get(`/api/school/students/${nid}/clearance`).set(W.h)).body).toMatchObject({ clear: false, pendingDues: 500 + 100 * monthsLeft().length });
     const blocked = await api().post(`/api/school/students/${nid}/withdraw`).set(W.h).send({ reason: 'Moving away', outcome: 'withdrawn' });
     expect(blocked.status).toBe(409);
-    expect(blocked.body.details).toMatchObject({ code: 'CLEARANCE_REQUIRED', pendingDues: 1000 });
+    expect(blocked.body.details).toMatchObject({ code: 'CLEARANCE_REQUIRED', pendingDues: 500 + 100 * monthsLeft().length });
     expect((await api().post(`/api/school/students/${nid}/withdraw`).set(W.h).send({ reason: 'Moving away', outcome: 'withdrawn', overrideClearance: true })).status).toBe(200);
     // withdrawn students keep their ledger: the dues are still on record for Finance
-    expect((await api().get(F(`/students/${nid}/account`)).set(fin.h)).body.totals.pending).toBe(1000);
+    expect((await api().get(F(`/students/${nid}/account`)).set(fin.h)).body.totals.pending).toBe(500 + 100 * monthsLeft().length);
   });
 });

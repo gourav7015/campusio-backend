@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { parse } from '../../core/utils.js';
 import { audit } from '../../services/audit.js';
 import * as v from './students.validation.js';
@@ -60,6 +61,13 @@ r.delete('/students/:id', async (req, res) => {
   const s = await svc.archiveStudent(req.tenantId, req.params.id);
   await audit(req, 'student.archived', 'Student', s._id, `Archived ${s.name}`);
   res.json(s);
+});
+
+r.post('/students/:id/login', async (req, res) => {
+  const { enabled } = parse(z.object({ enabled: z.boolean({ error: 'Say whether the sign-in is on or off' }) }), req.body);
+  const out = await svc.setStudentLogin(ctx(req), req.params.id, enabled);
+  await audit(req, enabled ? 'student.login_enabled' : 'student.login_disabled', 'Student', req.params.id, `${enabled ? 'Switched on' : 'Switched off'} the sign-in of ${out.name}`);
+  res.json(out);
 });
 
 r.post('/students/:id/reset-password', async (req, res) => {

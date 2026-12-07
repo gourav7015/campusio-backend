@@ -8,6 +8,8 @@ import { audit } from '../../services/audit.js';
 import { SchoolProfile } from '../../models/index.js';
 import * as svc from './expenses.service.js';
 import * as vendors from './vendors.service.js';
+import * as more from '../approvals/approvals.service.js';
+import { holdsAny, LEAVE_DECIDERS } from '../sub-admins/permissions.js';
 
 const id = z.string().regex(/^[a-f0-9]{24}$/i, 'Invalid id');
 const date = z.string().refine(isDateStr, 'Use YYYY-MM-DD');
@@ -15,14 +17,14 @@ const expenseBody = z.object({
   date, department: z.string().trim().min(2).max(60), work: z.string().trim().max(80).optional(), title: z.string().trim().min(3).max(120),
   vendor: z.string().trim().max(80).optional(), vendorId: id.nullable().optional(), nature: z.enum(['revenue', 'capital']).default('revenue'), billNo: z.string().trim().max(40).optional(), amount: z.number().positive().max(100_000_000), dueDate: date.optional(), notes: z.string().max(500).optional(),
 });
-const listQuery = z.object({ status: z.enum(['all', 'pending', 'approved', 'rejected']).default('all'), department: z.string().optional(), from: date.optional(), to: date.optional(), yearId: id.optional(), nature: z.enum(['revenue', 'capital']).optional(), vendorId: id.optional(), payment: z.enum(['unpaid', 'paid']).optional(), page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(200).default(50) });
+const listQuery = z.object({ status: z.enum(['all', 'pending', 'approved', 'rejected']).default('all'), department: z.string().max(100).optional(), from: date.optional(), to: date.optional(), yearId: id.optional(), nature: z.enum(['revenue', 'capital']).optional(), vendorId: id.optional(), payment: z.enum(['unpaid', 'paid']).optional(), page: z.coerce.number().int().min(1).max(100000).default(1), limit: z.coerce.number().int().min(1).max(200).default(50) });
 const budgetBody = z.object({ yearId: id.optional(), kind: z.enum(['revenue', 'capital']).default('revenue'), department: z.string().trim().min(2).max(60), work: z.string().trim().max(80).optional(), allocated: z.number().min(0).max(1_000_000_000), notes: z.string().max(300).optional() });
 const onlyFinance = (req) => { if (req.user.role !== 'finance') throw forbidden('Only the Finance team can see or change this'); };
 
 /** Mounted inside the Finance routes: the Finance portal changes things, the School Admin's window only reads (the window refuses writes). */
 export const expenseRoutes = Router();
 const r = expenseRoutes;
-const receiptQuery = z.object({ q: z.string().max(80).optional(), vendorId: id.optional(), department: z.string().max(60).optional(), nature: z.enum(['revenue', 'capital']).optional(), mode: z.enum(MODES).optional(), from: date.optional(), to: date.optional(), page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(200).default(25) });
+const receiptQuery = z.object({ q: z.string().max(80).optional(), vendorId: id.optional(), department: z.string().max(60).optional(), nature: z.enum(['revenue', 'capital']).optional(), mode: z.enum(MODES).optional(), from: date.optional(), to: date.optional(), page: z.coerce.number().int().min(1).max(100000).default(1), limit: z.coerce.number().int().min(1).max(200).default(25) });
 r.get('/expense-receipts', async (req, res) => res.json(await svc.listExpensePayments(req.ctx, parse(receiptQuery, req.query))));
 r.get('/export/expense-receipts.csv', async (req, res) => { res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="spending-receipts.csv"'); res.send(await svc.exportExpensePayments(req.ctx, parse(receiptQuery, req.query))); });
 r.get('/expenses/:id/payments/:pid/voucher.pdf', async (req, res) => {
@@ -72,7 +74,7 @@ const vendorBody = z.object({
   bankName: z.string().trim().max(80).optional(), accountName: z.string().trim().max(80).optional(), accountNo: opt(z.string().trim().regex(/^\d{6,20}$/, 'Account number is 6 to 20 digits')),
   ifsc: opt(z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'That is not a valid IFSC')), upi: z.string().trim().max(60).optional(), paymentTerms: z.string().trim().max(120).optional(), notes: z.string().max(500).optional(),
 });
-const vendorList = z.object({ status: z.enum(['all', 'pending', 'approved', 'rejected', 'inactive']).default('all'), category: z.string().optional(), q: z.string().max(80).optional(), page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(200).default(25) });
+const vendorList = z.object({ status: z.enum(['all', 'pending', 'approved', 'rejected', 'inactive']).default('all'), category: z.string().max(100).optional(), q: z.string().max(80).optional(), page: z.coerce.number().int().min(1).max(100000).default(1), limit: z.coerce.number().int().min(1).max(200).default(25) });
 const MAX_IMPORT = 2000;
 r.get('/vendors', async (req, res) => res.json(await vendors.listVendors(req.ctx, parse(vendorList, req.query))));
 const ledgerQuery = z.object({ from: date.optional(), to: date.optional() });
@@ -114,45 +116,65 @@ r.put('/school-finance-profile', async (req, res) => {
 
 /** School Admin portal: the approvals inbox. */
 export const approvalRoutes = Router();
+/**
+ * What this admin login may decide on the page. A full admin decides everything; a sub-admin sees only the kinds their permissions cover
+ * (money and timetable requests: "approvals"; teachers' leave; staff leave; marks: "exams"), and the same checks guard the deciding routes.
+ */
+const MAY = {
+  money: (u) => holdsAny(u, ['approvals']), teacherLeave: (u) => holdsAny(u, LEAVE_DECIDERS), staffLeave: (u) => holdsAny(u, ['staff_attendance']), marks: (u) => holdsAny(u, ['exams']),
+};
+const mustHold = (kind) => (req, _res, next) => { if (!MAY[kind](req.user)) throw forbidden('Your sub-admin account does not include this kind of approval'); next(); };
+
 /** How many things wait for the admin's decision: the red number beside Approvals in the menu. */
 approvalRoutes.get('/approvals/summary', async (req, res) => {
   const sched = await import('../scheduling/scheduling.service.js');
-  const [expenses, swaps, exceptions, vendorsWaiting] = await Promise.all([svc.pendingApprovals(req.ctx), sched.adminSwaps(req.ctx, { status: 'awaiting' }), sched.listExceptions(req.ctx, { status: 'pending' }), vendors.pendingVendors(req.ctx)]);
-  res.json({ count: expenses.length + swaps.length + exceptions.length + vendorsWaiting.length });
+  const u = req.user; const zero = Promise.resolve([]);
+  const [expenses, swaps, exceptions, vendorsWaiting, tLeave, sLeave, marks] = await Promise.all([
+    MAY.money(u) ? svc.pendingApprovals(req.ctx) : zero, MAY.money(u) ? sched.adminSwaps(req.ctx, { status: 'awaiting' }) : zero, MAY.money(u) ? sched.listExceptions(req.ctx, { status: 'pending' }) : zero, MAY.money(u) ? vendors.pendingVendors(req.ctx) : zero,
+    MAY.teacherLeave(u) ? more.countTeacherLeaves(req.ctx) : 0, MAY.staffLeave(u) ? more.countStaffLeaves(req.ctx) : 0, MAY.marks(u) ? more.countMarksSheets(req.ctx) : 0,
+  ]);
+  res.json({ count: expenses.length + swaps.length + exceptions.length + vendorsWaiting.length + tLeave + sLeave + marks });
 });
 /**
  * The approvals page. ?status=pending (the default) is what waits for a decision; approved and rejected are the earlier decisions; all is everything,
- * so the admin can look back at what was decided and by whom.
+ * so the admin can look back at what was decided and by whom. Every kind of request that needs the office is here: expenses, vendors, period swaps,
+ * attendance on closed days, teachers' leave, staff leave, and marks sheets handed in for review.
  */
 approvalRoutes.get('/approvals', async (req, res) => {
   const { status } = parse(z.object({ status: z.enum(['pending', 'approved', 'rejected', 'all']).default('pending') }), req.query);
   const sched = await import('../scheduling/scheduling.service.js');
   const want = status === 'all' ? ['pending', 'approved', 'rejected'] : [status];
   const swapStatus = (s) => (s === 'pending' ? 'awaiting' : s); // a swap waits for the admin only once both teachers have agreed
-  const [expenses, vendorsRows, swapsParts, exceptionParts] = await Promise.all([
-    svc.expensesByStatus(req.ctx, want), vendors.vendorsByStatus(req.ctx, want),
-    Promise.all(want.map((s) => sched.adminSwaps(req.ctx, { status: swapStatus(s) }))),
-    Promise.all(want.map((s) => sched.listExceptions(req.ctx, { status: s }))),
+  const u = req.user;
+  const [expenses, vendorsRows, swapsParts, exceptionParts, teacherLeaves, staffLeaves, marksSheets] = await Promise.all([
+    MAY.money(u) ? svc.expensesByStatus(req.ctx, want) : [], MAY.money(u) ? vendors.vendorsByStatus(req.ctx, want) : [],
+    Promise.all(MAY.money(u) ? want.map((s) => sched.adminSwaps(req.ctx, { status: swapStatus(s) })) : []),
+    Promise.all(MAY.money(u) ? want.map((s) => sched.listExceptions(req.ctx, { status: s })) : []),
+    MAY.teacherLeave(u) ? more.teacherLeaves(req.ctx, want) : [], MAY.staffLeave(u) ? more.staffLeaves(req.ctx, want) : [], MAY.marks(u) ? more.marksSheets(req.ctx, want) : [],
   ]);
   const swaps = swapsParts.flat(); const exceptions = exceptionParts.flat();
-  const byTime = (a, b) => String(b.decidedAt || b.createdAt || '').localeCompare(String(a.decidedAt || a.createdAt || ''));
+  const byTime = (a, b) => String(b.decidedAt || b.createdAt || b.submittedAt || '').localeCompare(String(a.decidedAt || a.createdAt || a.submittedAt || ''));
   // what waits comes first, then the decisions, newest first
   const order = (rows) => [...rows].sort((a, b) => ((a.status === 'pending') === (b.status === 'pending') ? byTime(a, b) : a.status === 'pending' ? -1 : 1));
-  res.json({ status, expenses: order(expenses), vendors: order(vendorsRows), swaps: order(swaps), exceptions: order(exceptions), counts: { expenses: expenses.length, vendors: vendorsRows.length, swaps: swaps.length, exceptions: exceptions.length } });
+  res.json({
+    status, expenses: order(expenses), vendors: order(vendorsRows), swaps: order(swaps), exceptions: order(exceptions), teacherLeaves: order(teacherLeaves), staffLeaves: order(staffLeaves), marksSheets: order(marksSheets),
+    may: { money: MAY.money(u), teacherLeave: MAY.teacherLeave(u), staffLeave: MAY.staffLeave(u), marks: MAY.marks(u) },
+    counts: { expenses: expenses.length, vendors: vendorsRows.length, swaps: swaps.length, exceptions: exceptions.length, teacherLeaves: teacherLeaves.length, staffLeaves: staffLeaves.length, marksSheets: marksSheets.length },
+  });
 });
-approvalRoutes.post('/approvals/expenses/:id', async (req, res) => {
+approvalRoutes.post('/approvals/expenses/:id', mustHold('money'), async (req, res) => {
   const b = parse(z.object({ approve: z.boolean(), note: z.string().trim().max(300).optional() }), req.body);
   const e = await svc.decideExpense(req.ctx, req.params.id, b, req.user);
   await audit(req, `expense.${e.status}`, 'Expense', e._id, `${e.status === 'approved' ? 'Approved' : 'Rejected'} expense "${e.title}" ₹${e.amount}${b.note ? `: ${b.note}` : ''}`);
   res.json(e);
 });
-approvalRoutes.post('/approvals/vendors/decide', async (req, res) => {
+approvalRoutes.post('/approvals/vendors/decide', mustHold('money'), async (req, res) => {
   const b = parse(z.object({ approve: z.boolean(), ids: z.array(id).max(2000).optional(), note: z.string().trim().max(300).optional() }), req.body);
   const out = await vendors.decideVendors(req.ctx, b, req.user);
   await audit(req, b.approve ? 'vendor.approved' : 'vendor.rejected', 'Vendor', undefined, `${b.approve ? 'Approved' : 'Rejected'} ${out.decided} vendor(s)${b.note ? `: ${b.note}` : ''}`);
   res.json(out);
 });
-approvalRoutes.post('/approvals/vendors/:id', async (req, res) => {
+approvalRoutes.post('/approvals/vendors/:id', mustHold('money'), async (req, res) => {
   const b = parse(z.object({ approve: z.boolean(), note: z.string().trim().max(300).optional() }), req.body);
   const v = await vendors.decideVendor(req.ctx, req.params.id, b, req.user);
   await audit(req, `vendor.${v.status}`, 'Vendor', v._id, `${v.status === 'approved' ? 'Approved' : 'Rejected'} vendor ${v.name}${b.note ? `: ${b.note}` : ''}`);

@@ -9,7 +9,7 @@ import { createTeacher } from '../teachers/teachers.service.js';
 import { admitBody } from '../students/students.validation.js';
 import { teacherBody } from '../teachers/teachers.validation.js';
 
-export const rowsBody = z.object({ rows: z.array(z.record(z.any())).min(1).max(1000), dryRun: z.boolean().default(true), skipInvalid: z.boolean().default(false), yearId: z.string().optional() });
+export const rowsBody = z.object({ rows: z.array(z.record(z.any())).min(1).max(1000), dryRun: z.boolean().default(true), skipInvalid: z.boolean().default(false), yearId: z.string().max(24).optional() });
 
 const clean = (v) => (v === undefined || v === null ? undefined : String(v).trim() || undefined);
 

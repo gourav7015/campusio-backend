@@ -1,5 +1,5 @@
 import {
-  Student, StudentEnrolment, Section, AcademicYear, ClassModel,
+  Student, StudentEnrolment, Section, AcademicYear, ClassModel, ReportCard,
 } from '../models/index.js';
 import { conflict, notFound, bad } from '../core/utils.js';
 import { nextSeq } from './context.js';
@@ -37,4 +37,42 @@ export async function generateAdmissionNo(tenantId, format, dateStr) {
     if (!(await Student.exists({ tenantId, admissionNo: no }))) return no;
   }
   throw conflict('Could not generate a unique admission number');
+}
+
+/** How a class can be numbered. `join` keeps numbers as they were given (a newcomer takes the next one); the others sort the whole class by that field. */
+export const ROLL_ORDERS = [
+  { value: 'name', label: 'Name, A to Z' }, { value: 'admission_no', label: 'Admission number' }, { value: 'last_result', label: 'Last result, highest first' }, { value: 'join', label: 'Order of joining (no re-sorting)' },
+];
+
+/**
+ * Give a section's students roll numbers 1, 2, 3... in the order the section is set to (or `order`, which is then saved on the section).
+ * Ties and students with no result keep a fixed place by name, so running it twice gives the same numbers. Returns how many numbers changed.
+ */
+export async function renumberSection(tenantId, sectionId, order) {
+  const section = await Section.findOne({ _id: sectionId, tenantId });
+  if (!section) throw notFound('Section not found');
+  if (order && order !== section.rollOrder) { section.rollOrder = order; await section.save(); }
+  const by = section.rollOrder || 'join';
+  if (by === 'join') return { changed: 0, total: 0, rollOrder: by };
+  const enrols = await StudentEnrolment.find({ tenantId, sectionId, status: 'active' }).lean();
+  const students = await Student.find({ tenantId, _id: { $in: enrols.map((e) => e.studentId) } }).select('name admissionNo').lean();
+  const S = new Map(students.map((x) => [String(x._id), x]));
+  const result = new Map();
+  if (by === 'last_result') {
+    const cards = await ReportCard.find({ tenantId, isCurrent: true, studentId: { $in: students.map((x) => x._id) } }).select('studentId snapshot.percentage publishedAt').sort({ publishedAt: 1 }).lean();
+    for (const c of cards) if (c.snapshot?.percentage != null) result.set(String(c.studentId), c.snapshot.percentage); // the latest published one wins
+  }
+  const nm = (e) => S.get(String(e.studentId))?.name || '';
+  const cmpName = (a, b) => nm(a).localeCompare(nm(b), 'en', { sensitivity: 'base' }) || String(a.studentId).localeCompare(String(b.studentId));
+  const sorted = [...enrols].sort((a, b) => {
+    if (by === 'admission_no') return String(S.get(String(a.studentId))?.admissionNo || '').localeCompare(String(S.get(String(b.studentId))?.admissionNo || ''), 'en', { numeric: true }) || cmpName(a, b);
+    if (by === 'last_result') { const x = result.get(String(a.studentId)); const y = result.get(String(b.studentId)); if (x == null && y == null) return cmpName(a, b); if (x == null) return 1; if (y == null) return -1; return y - x || cmpName(a, b); }
+    return cmpName(a, b);
+  });
+  const changes = sorted.map((e, i) => ({ e, no: i + 1 })).filter((x) => x.e.rollNo !== x.no);
+  if (!changes.length) return { changed: 0, total: sorted.length, rollOrder: by };
+  // two steps, because no two active students of a section may hold the same number at any moment
+  await StudentEnrolment.bulkWrite(changes.map((x, i) => ({ updateOne: { filter: { _id: x.e._id, tenantId }, update: { $set: { rollNo: 1_000_000 + i } } } })));
+  await StudentEnrolment.bulkWrite(changes.map((x) => ({ updateOne: { filter: { _id: x.e._id, tenantId }, update: { $set: { rollNo: x.no } } } })));
+  return { changed: changes.length, total: sorted.length, rollOrder: by };
 }

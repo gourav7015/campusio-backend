@@ -177,7 +177,7 @@ export async function rolloverYear(tenantId, actorId, body) {
     const old = await Section.find({ tenantId, yearId: from._id, status: 'active' }).lean();
     const classes = new Set((await ClassModel.find({ tenantId, status: 'active' }).select('_id').lean()).map((c) => String(c._id)));
     for (const s of old.filter((x) => classes.has(String(x.classId)))) {
-      const created = await Section.create({ tenantId, yearId: year._id, classId: s.classId, name: s.name, capacity: s.capacity, room: s.room });
+      const created = await Section.create({ tenantId, yearId: year._id, classId: s.classId, name: s.name, capacity: s.capacity, room: s.room, rollOrder: s.rollOrder });
       sectionMap.set(String(s._id), created); out.sections++;
     }
   }

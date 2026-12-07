@@ -34,3 +34,28 @@ export async function mailLoginDetails({ tenantId, loginId, temporaryPassword, w
   });
   return sent ? { emailedTo: maskEmail(to) } : { emailNote: 'mail_off' };
 }
+
+/**
+ * Tell the person who has just been given a desk that it is theirs. The password is not sent (it was not changed): they open "Forgot password"
+ * with the login id and their date of birth, or the School Admin resets it and the new password follows by email. Goes to the employee's own address.
+ */
+export async function mailDeskAssigned({ tenantId, userId, person }) {
+  const user = await User.findOne({ _id: userId, tenantId }).select('name role loginId').lean();
+  const to = person?.email;
+  if (!user || !to) return { emailNote: 'no_address' };
+  const school = await School.findById(tenantId).select('name').lean();
+  const desk = DESK[user.role] || 'sign-in';
+  const sent = sendNotificationEmail(to, {
+    subject: `You now look after the ${school?.name || 'school'} ${desk}`,
+    heading: `The ${desk} is now yours`,
+    lines: [
+      `Hello ${person.name || user.name},`,
+      `The School Admin has made you the person who looks after the ${desk} of ${school?.name || 'your school'}. Everything the desk sends, such as sign-in codes and password changes, now comes to this address.`,
+      `Login id: ${user.loginId}`,
+      'To choose your password, open "Forgot password" on the sign-in page with this login id and your date of birth. Or ask the School Admin to reset it: the new password is emailed here.',
+    ],
+    button: { label: 'Open the sign-in page', url: `${config.appUrl}/${user.role}/login` },
+    footer: 'If you were not expecting this, tell the school office.',
+  });
+  return sent ? { emailedTo: maskEmail(to) } : { emailNote: 'mail_off' };
+}

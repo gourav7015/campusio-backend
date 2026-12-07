@@ -15,7 +15,8 @@ const decide = z.object({ approve: z.boolean(), note: z.string().trim().max(300)
 export const teacherRoutes = Router();
 const t = teacherRoutes;
 t.get('/swaps', async (req, res) => res.json(await svc.mySwaps(req.ctx)));
-t.get('/swaps/colleagues', async (req, res) => res.json((await Teacher.find({ tenantId: req.tenantId, status: 'active', _id: { $ne: req.ctx.teacher._id } }).select('name employeeId').sort({ name: 1 }).lean())));
+// colleagues with the subjects each teaches, so the swap form offers only those who can take the period
+t.get('/swaps/colleagues', async (req, res) => res.json((await Teacher.find({ tenantId: req.tenantId, status: 'active', _id: { $ne: req.ctx.teacher._id } }).select('name employeeId subjectIds').populate('subjectIds', 'name').sort({ name: 1 }).lean()).map((x) => ({ _id: x._id, name: x.name, employeeId: x.employeeId, subjects: (x.subjectIds || []).map((y) => y.name) }))));
 t.get('/swaps/periods', async (req, res) => {
   const q = parse(z.object({ date, teacherId: id.optional() }), req.query);
   const teacherId = q.teacherId || req.ctx.teacher._id;

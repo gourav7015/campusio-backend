@@ -23,7 +23,7 @@ r.get('/sub-admins/login-preview', async (req, res) => { full(req); res.json({ l
 r.get('/sub-admins', async (req, res) => { full(req); res.json((await User.find({ tenantId: req.tenantId, role: 'school_admin', adminLevel: 'sub' }).sort({ name: 1 }).lean()).map(view)); });
 r.post('/sub-admins', async (req, res) => {
   full(req);
-  const b = parse(z.object({ name: z.string().trim().min(2).max(100), email: z.string().email().optional(), phone: z.string().trim().max(20).optional(), dob: z.string().optional(), permissions: perms, loginId: z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9._@+-]{2,59}$/, 'A login id is 3 to 60 letters, numbers, dots, dashes or underscores').optional().or(z.literal('')) }), req.body);
+  const b = parse(z.object({ name: z.string().trim().min(2).max(100), email: z.string().max(254).email().optional(), phone: z.string().trim().max(20).optional(), dob: z.string().max(10).optional(), permissions: perms, loginId: z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9._@+-]{2,59}$/, 'A login id is 3 to 60 letters, numbers, dots, dashes or underscores').optional().or(z.literal('')) }), req.body);
   const { user, temporaryPassword } = await createUserAccount({ role: 'school_admin', tenantId: req.tenantId, name: b.name, email: b.email, phone: b.phone, dob: b.dob, loginId: b.loginId || await subAdminLoginId(req.tenantId), requireContact: false, createdBy: req.user._id, extra: { adminLevel: 'sub', permissions: b.permissions } });
   await audit(req, 'subadmin.created', 'User', user._id, `Created sub-admin ${user.name} (${b.permissions.join(', ')})`);
   res.status(201).json({ ...view(user), temporaryPassword });

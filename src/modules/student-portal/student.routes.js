@@ -9,7 +9,7 @@ r.get('/dashboard', async (req, res) => res.json(await svc.dashboard(req.ctx)));
 r.get('/years', async (req, res) => res.json(await svc.myYears(req.ctx)));
 r.get('/profile', async (req, res) => res.json(await svc.profile(req.ctx)));
 r.patch('/profile', async (req, res) => {
-  const body = parse(z.object({ phone: z.string().max(20), address: z.string().max(300), email: z.string().email() }).partial().strict(), req.body);
+  const body = parse(z.object({ phone: z.string().max(20), address: z.string().max(300), email: z.string().max(254).email() }).partial().strict(), req.body);
   res.json(await svc.updateProfile(req.ctx, body));
 });
 r.post('/profile/photo', upload.single('file'), async (req, res) => {

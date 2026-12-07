@@ -18,7 +18,7 @@ t.post('/students/:id/remarks', async (req, res) => {
 t.get('/remarks', async (req, res) => res.json(await svc.teacherRemarks(req.ctx, { pending: req.query.pending === 'true' })));
 t.post('/remarks/:id/remind', async (req, res) => res.json(await svc.remindNow(req.ctx, req.params.id)));
 t.patch('/students/:id', async (req, res) => {
-  const b = parse(z.object({ phone: z.string().trim().max(20), address: z.string().trim().max(300), email: z.string().trim().email(), guardian: z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().max(20), email: z.string().trim().email() }).partial() }).partial().strict(), req.body);
+  const b = parse(z.object({ phone: z.string().trim().max(20), address: z.string().trim().max(300), email: z.string().trim().max(254).email(), guardian: z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().max(20), email: z.string().trim().max(254).email() }).partial() }).partial().strict(), req.body);
   const s = await svc.updateStudentContact(req.ctx, req.params.id, b);
   await audit(req, 'student.contact_updated', 'Student', s._id, `Class teacher updated the details of ${s.name}`, { fields: Object.keys(b) });
   res.json({ ok: true });

@@ -2,6 +2,7 @@ import { StudentEnrolment, Student, Section, ClassModel, AcademicYear, User, Ses
 import { notFound, bad, conflict } from '../../core/utils.js';
 import { autoAssignForEnrolment } from '../finance/finance.service.js';
 import { classSpan } from '../../services/yearSpan.js';
+import { renumberSection } from '../../services/enrolment.js';
 import { classProgress, activeInYear } from '../promotion/progress.service.js';
 import { classStructure, classReadiness, sectionGaps } from '../structure/class-structure.service.js';
 
@@ -188,6 +189,8 @@ export async function commit(ctx, { fromYearId, toYearId, items, confirm, acknow
     await undo(); throw err;
   }
   await PlacementDraft.deleteMany({ tenantId, enrolmentId: { $in: items.filter((i) => i.action !== 'hold').map((i) => i.enrolmentId) } }); // the plan has been carried out; a waiting student keeps theirs
+  // a section its class teacher numbers by name, admission number or result is numbered that way from the first day of the session
+  for (const sid of bySection.keys()) { const sec = await Section.findOne({ _id: sid, tenantId }).select('rollOrder').lean(); if (sec?.rollOrder && sec.rollOrder !== 'join') await renumberSection(tenantId, sid); }
   if (makeCurrent) { await AcademicYear.updateMany({ tenantId }, { isCurrent: false }); to.isCurrent = true; to.status = 'active'; await to.save(); }
   if (closeFromYear) { from.status = 'closed'; from.isCurrent = false; await from.save(); }
   return { ...result, fromYear: from.name, toYear: to.name };

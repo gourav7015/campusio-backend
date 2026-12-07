@@ -2,7 +2,7 @@ import { StudentEnrolment, Student, Section, ClassModel, PlacementDraft, ReportC
 import { bad, conflict } from '../../core/utils.js';
 import { nextClassFor } from '../admin-tools/promotion.service.js';
 import { autoAssignForEnrolment } from '../finance/finance.service.js';
-import { nextRollNo, assertSectionHasRoom } from '../../services/enrolment.js';
+import { nextRollNo, assertSectionHasRoom, renumberSection } from '../../services/enrolment.js';
 
 /**
  * The waiting list. When the whole school moves to the next session, a Class 10 student whose stream was not decided yet has no class in the new session:
@@ -96,5 +96,7 @@ export async function place(ctx, { entries }) {
       await PlacementDraft.deleteOne({ _id: d._id }); out.left++;
     }
   }
+  for (const sid of new Set(plan.filter((p) => p.kind === 'place').map((p) => String(p.sec._id)))) if (p0Order(secs.get(sid))) await renumberSection(tenantId, sid);
   return out;
 }
+const p0Order = (sec) => !!sec?.rollOrder && sec.rollOrder !== 'join';

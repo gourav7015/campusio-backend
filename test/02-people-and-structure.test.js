@@ -130,6 +130,10 @@ describe('structure, admissions, transfers and history', () => {
     const dupAssign = await api().post('/api/school/teaching-assignments').set(W.h).send({ teacherId: W.t2.teacher._id, sectionId: W.sec8A._id, subjectId: W.maths._id });
     expect(dupAssign.status).toBe(409);
     // assigning a subject nobody has used yet creates the subject and its class offering on the spot
+    // a teacher cannot be given a subject that is not on their profile
+    const refused = await api().post('/api/school/teaching-assignments').set(W.h).send({ teacherId: W.t2.teacher._id, sectionId: W.sec8B._id, subject: '  art  &  craft ', weeklyPeriods: 3 });
+    expect(refused.status).toBe(409); expect(refused.body.error).toMatch(/does not teach/);
+    expect((await api().patch('/api/school/teachers/' + W.t2.teacher._id).set(W.h).send({ subjects: ['  art  &  craft '] })).status).toBe(200);
     const art = await api().post('/api/school/teaching-assignments').set(W.h).send({ teacherId: W.t2.teacher._id, sectionId: W.sec8B._id, subject: '  art  &  craft ', weeklyPeriods: 3 });
     expect(art.status).toBe(201);
     const subs = (await api().get('/api/school/subjects').set(W.h)).body;

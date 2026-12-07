@@ -3,6 +3,9 @@ import { setup, teardown, reset, api, makeSuperAdmin, seedWorld, login, makeScho
 import { todayStr, addDays } from '../src/core/utils.js';
 
 const TODAY = todayStr('Asia/Kolkata');
+// the school year in these tests runs to March 2027: the months still to bill, counted from today (they were once written for November)
+const monthsLeft = () => { const out = []; let [y, m] = TODAY.slice(0, 7).split('-').map(Number); while (y * 12 + m <= 2027 * 12 + 3) { out.push(`${y}-${String(m).padStart(2, '0')}`); m += 1; if (m > 12) { m = 1; y += 1; } } return out; };
+const monthName = (ym) => new Date(`${ym}-01T00:00:00Z`).toLocaleString('en-GB', { month: 'long', timeZone: 'UTC' });
 
 describe('Transport and the School Admin class/student views', () => {
   let root; let W; let bus; let lib; let sidA; let sidB;
@@ -126,22 +129,23 @@ describe('Transport and the School Admin class/student views', () => {
 
   it('riding the bus is billed monthly by Finance, from this month: the stop\'s fare, or the bus\'s default fare', async () => {
     const fees = async (login) => (await api().get('/api/student/fees').set(login.h)).body;
-    // Aarav boards at Gondal Chowk (no stop fare: the bus default of 800); Bhavna at Raiya Circle (stop fare 1000). Today is in November, so November to March = 5 months.
+    // Aarav boards at Gondal Chowk (no stop fare: the bus default of 800); Bhavna at Raiya Circle (stop fare 1000). From this month to March.
     const a = (await fees(W.studentLogins[0])).charges.filter((c) => c.category === 'Transport');
-    expect(a.map((c) => [c.period, c.amount])).toEqual([['2026-11', 800], ['2026-12', 800], ['2027-01', 800], ['2027-02', 800], ['2027-03', 800]]);
-    expect(a[0].label).toBe('Transport fee — November 2026 (bus GJ-03-1234, Gondal Chowk)');
-    expect(a[0].dueDate).toBe('2026-11-10');
+    const left = monthsLeft(); const n = left.length;
+    expect(a.map((c) => [c.period, c.amount])).toEqual(left.map((ym) => [ym, 800]));
+    expect(a[0].label).toBe(`Transport fee — ${monthName(left[0])} ${left[0].slice(0, 4)} (bus GJ-03-1234, Gondal Chowk)`);
+    expect(a[0].dueDate).toBe(`${left[0]}-10`);
     const b = (await fees(W.studentLogins[1])).charges.filter((c) => c.category === 'Transport');
-    expect(b.map((c) => c.amount)).toEqual([1000, 1000, 1000, 1000, 1000]);
+    expect(b.map((c) => c.amount)).toEqual(left.map(() => 1000));
     expect((await fees(W.studentLogins[2])).charges.filter((c) => c.category === 'Transport')).toHaveLength(0); // not a rider
-    expect((await fees(W.studentLogins[0])).categories).toEqual(expect.arrayContaining([{ name: 'Transport', total: 4000, paid: 0, months: 5 }]));
+    expect((await fees(W.studentLogins[0])).categories).toEqual(expect.arrayContaining([{ name: 'Transport', total: 800 * n, paid: 0, months: n }]));
     // stopping the bus removes the future unpaid months; the current month stays billed
     expect((await api().delete(T(`/students/${sidB}`)).set(tr.h)).status).toBe(200);
-    expect((await fees(W.studentLogins[1])).charges.filter((c) => c.category === 'Transport').map((c) => c.period)).toEqual(['2026-11']);
-    // and riding again bills the missing months without duplicating November
+    expect((await fees(W.studentLogins[1])).charges.filter((c) => c.category === 'Transport').map((c) => c.period)).toEqual([left[0]]);
+    // and riding again bills the missing months without duplicating the current month
     const back = await api().post(T('/assign')).set(tr.h).send({ busId: bus._id, studentIds: [sidB], stop: 'Raiya Circle' });
-    expect(back.body).toMatchObject({ assigned: 1, monthlyFare: 1000, monthsBilled: 4 });
-    expect((await fees(W.studentLogins[1])).charges.filter((c) => c.category === 'Transport')).toHaveLength(5);
+    expect(back.body).toMatchObject({ assigned: 1, monthlyFare: 1000, monthsBilled: n - 1 });
+    expect((await fees(W.studentLogins[1])).charges.filter((c) => c.category === 'Transport')).toHaveLength(n);
     // the officer sets fares but does not touch the fee ledger
     expect((await api().get('/api/transport/policy').set(tr.h)).status).toBe(404);
   });

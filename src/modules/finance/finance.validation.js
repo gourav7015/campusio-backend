@@ -23,7 +23,7 @@ export const advanceBody = z.object({ mode: z.enum(MODES), reference: z.string()
 
 export const assignBody = z.object({
   structureId: id, studentIds: z.array(id).max(1000).optional(), sectionId: id.optional(), all: z.boolean().optional(),
-  concession: z.object({ type: z.enum(['percent', 'amount']), value: z.number().positive(), reason: z.string().trim().min(3).max(200) }).optional(),
+  concession: z.object({ type: z.enum(['percent', 'amount']), value: z.number().positive().max(100_000_000), reason: z.string().trim().min(3).max(200) }).optional(),
 }).refine((b) => b.studentIds?.length || b.sectionId || b.all, { message: 'Choose students, a section, or everyone the structure applies to' });
 
 export const chargeBody = z.object({ studentId: id, label: z.string().trim().min(3).max(80), amount: money, dueDate: date.optional() });
@@ -34,7 +34,7 @@ export const bulkChargeBody = z.object({
 }).refine((b) => b.sectionId || b.classId || b.studentIds?.length, { message: 'Choose a section, a class or some students', path: ['sectionId'] });
 export const concessionBody = z.object({ amount: money, reason: z.string().trim().min(3).max(200) });
 /** A concession given at the counter, on the dues this receipt pays (the ticked ones, or everything outstanding). */
-export const discountBody = z.object({ type: z.enum(['amount', 'percent']), value: z.number().positive(), reason: z.string().trim().min(3).max(200) })
+export const discountBody = z.object({ type: z.enum(['amount', 'percent']), value: z.number().positive().max(100_000_000), reason: z.string().trim().min(3).max(200) })
   .refine((d) => d.type !== 'percent' || d.value <= 100, { message: 'A percentage must be between 0 and 100', path: ['value'] });
 export const paymentBody = z.object({
   studentId: id, amount: money.optional(), mode: z.enum(MODES), reference: z.string().trim().max(60).optional(), paidOn: date.optional(), note: z.string().max(200).optional(), chargeIds: z.array(id).max(50).optional(),
@@ -42,8 +42,8 @@ export const paymentBody = z.object({
 }).refine((b) => b.amount != null || b.discount, { message: 'Enter the amount received', path: ['amount'] });
 export const reverseBody = z.object({ reason: z.string().trim().min(3).max(200) });
 export const duesQuery = z.object({
-  q: z.string().optional(), sectionId: id.optional(), classId: id.optional(), status: z.enum(['all', 'overdue', 'pending', 'clear']).default('all'),
-  page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(200).default(50),
+  q: z.string().max(100).optional(), sectionId: id.optional(), classId: id.optional(), status: z.enum(['all', 'overdue', 'pending', 'clear']).default('all'),
+  page: z.coerce.number().int().min(1).max(100000).default(1), limit: z.coerce.number().int().min(1).max(200).default(50),
 });
-export const rangeQuery = z.object({ from: date.optional(), to: date.optional(), mode: z.enum([...MODES, 'online']).optional(), q: z.string().optional(), sectionId: id.optional(), classId: id.optional(), limit: z.coerce.number().int().min(1).max(500).default(200) });
+export const rangeQuery = z.object({ from: date.optional(), to: date.optional(), mode: z.enum([...MODES, 'online']).optional(), q: z.string().max(100).optional(), sectionId: id.optional(), classId: id.optional(), limit: z.coerce.number().int().min(1).max(500).default(200) });
 export const remindBody = z.object({ studentIds: z.array(id).max(1000).optional(), onlyOverdue: z.boolean().default(true) });

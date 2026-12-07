@@ -35,7 +35,8 @@ export async function createAssignment(tenantId, { teacherId, sectionId, subject
   if (existing) throw conflict('This subject already has a teacher in that section. End the current assignment first.');
   const offering = await ensureOffering(tenantId, { yearId: section.yearId, classId: section.classId, subjectId: subj._id }, weeklyPeriods);
   if (weeklyPeriods && offering.weeklyPeriods !== weeklyPeriods) { offering.weeklyPeriods = weeklyPeriods; await offering.save(); }
-  if (!teacher.subjectIds.map(String).includes(String(subj._id))) { teacher.subjectIds.push(subj._id); await teacher.save(); }
+  // only a teacher who teaches the subject can be given it: a Hindi class gets a Hindi teacher. The subjects a teacher teaches are set on the teacher's profile.
+  if (!teacher.subjectIds.map(String).includes(String(subj._id))) throw conflict(`${teacher.name} does not teach ${subj.name}. Add ${subj.name} to ${teacher.name}'s subjects on the teacher's profile first, or choose a ${subj.name} teacher.`, { code: 'SUBJECT_MISMATCH' });
   return TeachingAssignment.create({
     tenantId, yearId: section.yearId, teacherId, sectionId, classId: section.classId, subjectId: subj._id, offeringId: offering._id, effectiveFrom: effectiveFrom || today,
   });

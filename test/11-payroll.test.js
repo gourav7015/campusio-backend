@@ -1,7 +1,9 @@
+import { todayStr, addDays } from '../src/core/utils.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { setup, teardown, reset, api, makeSuperAdmin, seedWorld, makeFinance, makeSchool } from './helpers.js';
 import { CalendarEvent } from '../src/models/index.js';
 
+const LATER = addDays(todayStr('Asia/Kolkata'), 40); // a pay revision that has not started yet
 const MONTH = '2026-10'; // 31 days, 4 Sundays, 1 holiday (Fri 2 Oct) => 26 working days (Mon-Sat)
 
 let F;
@@ -39,9 +41,9 @@ describe('Payroll: pay levels, salaries, monthly runs, payslips', () => {
     expect(all).toMatchObject({ withSalary: 2, withoutSalary: 0 });
     expect(all.items.find((x) => x.name === 'Mr Sharma').revision).toMatchObject({ levelName: 'PRT', gross: 44000 });
     // a later revision is history, not an overwrite
-    expect((await api().post(A(`/salaries/${t1}`)).set(F.h).send({ levelId: pgt._id, effectiveFrom: '2026-12-01' })).status).toBe(201);
+    expect((await api().post(A(`/salaries/${t1}`)).set(F.h).send({ levelId: pgt._id, effectiveFrom: LATER })).status).toBe(201);
     const hist = (await api().get(A(`/salaries/${t1}`)).set(F.h)).body.history;
-    expect(hist.map((h) => [h.effectiveFrom, h.levelName])).toEqual([['2026-12-01', 'PGT'], ['2026-04-01', 'PRT']]);
+    expect(hist.map((h) => [h.effectiveFrom, h.levelName])).toEqual([[LATER, 'PGT'], ['2026-04-01', 'PRT']]);
     expect((await api().get(A('/levels')).set(F.h)).body.find((l) => l.name === 'PRT').teachers).toBe(1);
     expect((await api().delete(A(`/levels/${prt._id}`)).set(F.h)).status).toBe(409); // already used for pay
   });

@@ -9,7 +9,7 @@ import { clearanceFor } from '../../services/clearance.js';
 import { resolveHouse } from '../houses/houses.service.js';
 import { autoAssignForEnrolment, admissionFeePreview, assertDiscountFits } from '../finance/finance.service.js';
 import {
-  nextRollNo, assertSectionHasRoom, resolvePlacement, generateAdmissionNo,
+  nextRollNo, assertSectionHasRoom, resolvePlacement, generateAdmissionNo, renumberSection,
 } from '../../services/enrolment.js';
 
 export async function listStudents(tenantId, q) {
@@ -93,6 +93,8 @@ export async function admitStudent(ctx, body) {
     const student = await Student.create({ ...profile, tenantId, userId: user._id, admissionNo, admissionDate, importBatchId: ctx.importBatchId });
     created.student = student;
     const enrolment = await StudentEnrolment.create({ tenantId, studentId: student._id, yearId: year._id, classId: cls._id, sectionId: section._id, rollNo, startDate: admissionDate });
+    // a class its teacher numbers by name, admission number or result keeps to that order when someone joins
+    if (!body.rollNo && section.rollOrder && section.rollOrder !== 'join') { await renumberSection(tenantId, section._id); enrolment.rollNo = (await StudentEnrolment.findById(enrolment._id).select('rollNo').lean())?.rollNo; }
     // bill the new student with every auto-assigned fee structure of this class and year
     const result = await autoAssignForEnrolment(tenantId, enrolment, actorId, body.discount).catch((e) => { if (body.discount) throw e; return 0; });
     const billed = body.discount ? result.billed : result;
@@ -145,7 +147,12 @@ export async function updateStudent(tenantId, id, body) {
   if (body.house !== undefined) body = { ...body, house: (await resolveHouse(tenantId, body.house)) || undefined };
   Object.assign(s, body);
   await s.save();
-  if (body.name) await User.updateOne({ _id: s.userId }, { name: body.name });
+  // the sign-in carries the same name and contact as the record, so codes and password mails go to the right place
+  if (s.userId && (body.name || body.email !== undefined || body.phone !== undefined || body.guardians)) {
+    const g = (s.guardians || []).find((x) => x.isPrimary) || s.guardians?.[0];
+    const set = { ...(body.name ? { name: body.name } : {}), ...(s.email || g?.email ? { email: String(s.email || g?.email).toLowerCase() } : {}), ...(s.phone || g?.phone ? { phone: s.phone || g?.phone } : {}) };
+    if (Object.keys(set).length) await User.updateOne({ _id: s.userId }, set);
+  }
   return s;
 }
 
@@ -209,7 +216,7 @@ export async function resetStudentPassword(tenantId, id, body) {
   return { loginId: u.loginId, temporaryPassword };
 }
 
-export async function transferStudent(ctx, id, { toSectionId, effectiveDate, reason, rollNo }) {
+export async function transferStudent(ctx, id, { toSectionId, effectiveDate, reason, rollNo, sameClass = false }) {
   const { tenantId, actorId } = ctx;
   const s = await Student.findOne({ _id: id, tenantId });
   if (!s) throw notFound('Student not found');
@@ -217,6 +224,8 @@ export async function transferStudent(ctx, id, { toSectionId, effectiveDate, rea
   if (!current) throw conflict('Student has no active enrolment to transfer');
   if (String(current.sectionId) === String(toSectionId)) throw bad('Student is already in that section');
   const { section, cls } = await resolvePlacement(tenantId, { yearId: current.yearId, sectionId: toSectionId });
+  // the class desk (a class teacher) only moves students between sections of their own class; the office may also correct a wrong class
+  if (sameClass && String(section.classId) !== String(current.classId)) throw bad(`Choose a section of ${(await ClassModel.findById(current.classId).select('name').lean())?.name || 'the same class'}. A student can only move between sections of their own class.`);
   await assertSectionHasRoom(tenantId, section);
   const eff = effectiveDate || todayStr(await loadSchoolTz(tenantId));
   if (eff < current.startDate) throw bad('Effective date is before the current enrolment started');
@@ -236,6 +245,8 @@ export async function transferStudent(ctx, id, { toSectionId, effectiveDate, rea
   const record = await TransferRecord.create({
     tenantId, studentId: s._id, fromEnrolmentId: current._id, toEnrolmentId: next._id, fromSectionId: current.sectionId, toSectionId: section._id, effectiveDate: eff, reason, by: actorId,
   });
+  await Section.updateOne({ _id: current.sectionId, tenantId }, { $pull: { monitorIds: s._id } }); // a monitor of the old section is no longer one
+  if (!rollNo && section.rollOrder && section.rollOrder !== 'join') await renumberSection(tenantId, section._id); // the section keeps to the order its class teacher chose
   return { enrolment: next, transfer: record };
 }
 
@@ -256,4 +267,19 @@ export async function bulkUpdate(ctx, { studentIds, action, house, toSectionId, 
     }
   }
   return { requested: ids.length, done, failed };
+}
+
+
+/**
+ * Switch a student's sign-in off or on without touching anything else: the student stays enrolled and every record stays. Switching off signs the student out
+ * at once. Only for a student who is on the roll (a withdrawn student's sign-in is already off, and comes back only through Reactivate).
+ */
+export async function setStudentLogin(ctx, id, enabled) {
+  const s = await Student.findOne({ _id: id, tenantId: ctx.tenantId });
+  if (!s) throw notFound('Student not found');
+  if (s.status !== 'active') throw conflict('This student is not on the roll, so the sign-in cannot be switched on from here');
+  if (!s.userId) throw notFound('This student has no sign-in');
+  await User.updateOne({ _id: s.userId, tenantId: ctx.tenantId }, { status: enabled ? 'active' : 'disabled' });
+  if (!enabled) await Session.updateMany({ userId: s.userId, revokedAt: null }, { revokedAt: new Date() });
+  return { id: s._id, name: s.name, loginActive: !!enabled };
 }

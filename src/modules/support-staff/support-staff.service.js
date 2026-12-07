@@ -211,6 +211,8 @@ export async function updateStaff(ctx, scope, id, patch) {
   if (patch.canMarkAttendance === false && s.userId) throw conflict(`${s.name} has a sign-in for the office desk. Remove it before switching the desk off.`);
   Object.assign(s, patch);
   const saved = await s.save();
+  // the desk's sign-in always carries its holder's address: a corrected email on the employee follows to the login, so mail goes to the right person
+  if (patch.email && s.userId) await User.updateOne({ _id: s.userId, tenantId: ctx.tenantId }, { email: String(patch.email).toLowerCase() });
   const dNow = patch.designationId ? await Designation.findById(saved.designationId).lean() : d;
   return { ...saved.toObject(), busRole: dNow?.busRole, busRoles: busRolesOf(dNow, saved) };
 }

@@ -152,7 +152,8 @@ export const ClassModel = model('Class', (() => {
 export const Section = model('Section', (() => {
   const s = new Schema({
     tenantId: tenant, yearId: ref('AcademicYear', { required: true }), classId: ref('Class', { required: true }),
-    name: { type: String, required: true, trim: true, uppercase: true }, capacity: { type: Number, default: 40 }, room: String, monitorIds: [ref('Student')], // always stored in capitals, so 12a and 12A can never be two sections
+    name: { type: String, required: true, trim: true, uppercase: true }, capacity: { type: Number, default: 40 }, room: String, monitorIds: [ref('Student')],
+    rollOrder: { type: String, enum: ['join', 'name', 'admission_no', 'last_result'], default: 'join' }, // how the class teacher numbers the class: name A to Z, admission number, last result (highest first), or in the order students joined // always stored in capitals, so 12a and 12A can never be two sections
     status: { type: String, enum: ['active', 'archived'], default: 'active' },
   }, opts);
   s.index({ tenantId: 1, yearId: 1, classId: 1, name: 1 }, { unique: true });

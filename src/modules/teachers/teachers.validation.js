@@ -18,14 +18,14 @@ export const bankFields = z.object({
 });
 export const teacherBody = bankFields.extend({
   name: z.string().trim().min(2).max(100), employeeId: z.string().trim().min(1).max(30),
-  email: z.string().email().optional().or(z.literal('')), phone: z.string().max(20).optional(), dob: date.optional(),
+  email: z.string().max(254).email().optional().or(z.literal('')), phone: z.string().max(20).optional(), dob: date.optional(),
   qualification: z.string().max(120).optional(), designation: z.string().max(80).optional(), designationId: z.string().regex(/^[a-f0-9]{24}$/i).optional().or(z.literal('')), house: z.string().trim().max(40).optional(), joiningDate: date.optional(), address: z.string().max(300).optional(),
-  subjects: z.array(z.string().trim().min(2).max(40)).max(10).optional(), loginId: z.string().optional(), password: z.string().optional(),
+  subjects: z.array(z.string().trim().min(2).max(40)).max(10).optional(), loginId: z.string().max(100).optional(), password: z.string().max(128).optional(),
 });
 export const teacherPatch = teacherBody.omit({ loginId: true, password: true }).partial();
 export const listQuery = z.object({
-  q: z.string().optional(), status: z.enum(['active', 'inactive']).optional(),
-  page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(200).default(100),
+  q: z.string().max(100).optional(), status: z.enum(['active', 'inactive']).optional(),
+  page: z.coerce.number().int().min(1).max(100000).default(1), limit: z.coerce.number().int().min(1).max(200).default(100),
 });
 
 export const assignmentBody = z.object({

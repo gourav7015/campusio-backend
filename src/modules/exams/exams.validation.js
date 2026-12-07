@@ -49,8 +49,8 @@ export const sheetBody = z.object({ examSubjectId: id, sectionId: id, marks: z.a
 export const importBody = z.object({
   examSubjectId: id, sectionId: id, skipInvalid: z.boolean().optional(), dryRun: z.boolean().optional(),
   rows: z.array(z.object({
-    admissionNo: z.string().optional(), rollNo: z.coerce.number().optional(), values: z.record(z.coerce.number()).optional(),
-    absent: z.coerce.boolean().optional(), exempt: z.coerce.boolean().optional(), remarks: z.string().optional(),
+    admissionNo: z.string().max(30).optional(), rollNo: z.coerce.number().max(9999).optional(), values: z.record(z.coerce.number()).optional(),
+    absent: z.coerce.boolean().optional(), exempt: z.coerce.boolean().optional(), remarks: z.string().max(500).optional(),
   })).min(1).max(300),
 });
 export const listQuery = z.object({ yearId: id.optional() });

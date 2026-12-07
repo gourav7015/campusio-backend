@@ -10,6 +10,8 @@ describe('A teacher who teaches several subjects (Mr Sharma: Maths and English i
   let root; let W; let asgEng8B; let asgMath8B;
   beforeAll(async () => {
     await setup(); await reset(); root = await makeSuperAdmin(); W = await seedWorld(root, 'ms');
+    // a teacher is only given a subject he teaches: Mr Sharma's profile lists Maths and English
+    expect((await api().patch(A(`/teachers/${W.t1.teacher._id}`)).set(W.h).send({ subjects: [W.maths.name, W.eng.name] })).status).toBe(200);
     asgMath8B = (await api().post(A('/teaching-assignments')).set(W.h).send({ teacherId: W.t1.teacher._id, sectionId: W.sec8B._id, subjectId: W.maths._id, effectiveFrom: '2026-04-01' })).body;
     const r = await api().post(A('/teaching-assignments')).set(W.h).send({ teacherId: W.t1.teacher._id, sectionId: W.sec8B._id, subjectId: W.eng._id, effectiveFrom: '2026-04-01' });
     expect(r.status).toBe(201); asgEng8B = r.body;

@@ -4,7 +4,7 @@ import { User, Session, StaffMember, Designation, SalaryRevision, Payslip, Staff
 import { parse, notFound, conflict, bad, generatePassword } from '../../core/utils.js';
 import { createUserAccount, hashPassword, chosenPassword, schoolCode } from '../../services/users.js';
 import { audit } from '../../services/audit.js';
-import { mailLoginDetails } from '../../services/credentials-mail.js';
+import { mailLoginDetails, mailDeskAssigned } from '../../services/credentials-mail.js';
 import { ensureDeskStaff, createStaff, createLogin, DESK_NAMES, STAND_IN_NAMES } from '../support-staff/support-staff.service.js';
 
 /** School Admin (or Super Admin acting) creates the Finance and Library staff logins. */
@@ -14,8 +14,8 @@ const PLACEHOLDER_NAMES = STAND_IN_NAMES;
 const id = z.string().regex(/^[a-f0-9]{24}$/i, 'Invalid id');
 // an officer (finance, library, transport) signs in with an email; a non-teaching staff member ('staff') is added with a job title and gets the Staff portal login
 const body = z.object({
-  name: z.string().trim().min(2).max(100).optional(), staffMemberId: id.optional(), email: z.string().email().optional(), role: z.enum([...ROLES, 'staff']), loginId: z.string().optional(), password: z.string().optional(),
-  designationId: id.optional(), phone: z.string().trim().max(20).optional(), dob: z.string().optional(), canMarkAttendance: z.boolean().optional(),
+  name: z.string().trim().min(2).max(100).optional(), staffMemberId: id.optional(), email: z.string().max(254).email().optional(), role: z.enum([...ROLES, 'staff']), loginId: z.string().max(100).optional(), password: z.string().max(128).optional(),
+  designationId: id.optional(), phone: z.string().trim().max(20).optional(), dob: z.string().max(10).optional(), canMarkAttendance: z.boolean().optional(),
 }).superRefine((b, c) => {
   // a desk login is the desk's sign-in. Officer desks may be made with nobody on them yet; the office desk (Staff portal) belongs to an employee already on the staff list
   if (b.role === 'staff' && !b.staffMemberId && !(b.name && b.designationId)) c.addIssue({ code: 'custom', path: ['staffMemberId'], message: 'Choose the employee who works the office desk' });
@@ -84,7 +84,7 @@ r.post('/staff', async (req, res) => {
     if (holder.deskRole) throw conflict(`${holder.name} already holds a desk role`);
     if ((await Designation.findById(holder.designationId).lean())?.group === 'transport') throw bad('Drivers, conductors and other transport crew cannot hold an officer role');
   }
-  const { user, temporaryPassword } = await createUserAccount({ role: b.role, tenantId: req.tenantId, name: holder ? holder.name : (b.name || DESK_NAMES[b.role]), email: b.email || holder?.email, phone: b.phone || holder?.phone, dob: b.dob || holder?.dob, loginId: b.loginId || b.email || await deskLoginId(req.tenantId, b.role), password: b.password, createdBy: req.user._id, requireContact: false });
+  const { user, temporaryPassword } = await createUserAccount({ role: b.role, tenantId: req.tenantId, name: holder ? holder.name : (b.name || DESK_NAMES[b.role]), email: holder?.email || b.email, phone: b.phone || holder?.phone, dob: b.dob || holder?.dob, loginId: b.loginId || b.email || await deskLoginId(req.tenantId, b.role), password: b.password, createdBy: req.user._id, requireContact: false });
   if (holder) { if (!holder.email) holder.email = user.email; holder.userId = user._id; holder.deskRole = b.role; await holder.save(); } // they keep their own job title: holding a desk is separate from it
   await ensureDeskStaff(req.tenantId, req.user._id); // an officer is an employee too
   if (b.phone && !holder) await StaffMember.updateOne({ tenantId: req.tenantId, userId: user._id }, { phone: b.phone });
@@ -103,6 +103,8 @@ r.post('/staff/:id/assign', async (req, res) => {
   if (!next) throw notFound('That person was not found among the active staff');
   if (String(next.userId || '') === String(u._id)) throw bad(`${next.name} already holds this desk`);
   if (next.userId || next.deskRole) throw conflict(`${next.name} already has a login or holds another desk`);
+  // the desk's mail (sign-in codes, password changes) goes to whoever holds it, so the holder needs an address on their record
+  if (!next.email) throw bad(`${next.name} has no email address on the staff record. Add one first: everything this desk sends goes to its holder's email.`);
   if ((await Designation.findById(next.designationId).lean())?.group === 'transport') throw bad('Drivers, conductors and other transport crew cannot hold an officer desk');
   const prev = await StaffMember.findOne({ tenantId: req.tenantId, userId: u._id });
   if (prev) {
@@ -113,11 +115,14 @@ r.post('/staff/:id/assign', async (req, res) => {
   next.userId = u._id;
   if (u.role === 'staff') next.canMarkAttendance = true; // the office desk: the employee keeps their own job title
   else next.deskRole = u.role; // their own job title stays: holding a desk is separate from it
-  if (!next.email) next.email = u.email;
   await next.save();
-  u.name = next.name; await u.save();
+  u.name = next.name; u.email = String(next.email).toLowerCase(); // the desk's address, phone and date of birth become the holder's own
+  if (next.phone) u.phone = next.phone;
+  if (next.dob) u.dob = next.dob;
+  await u.save();
+  const told = await mailDeskAssigned({ tenantId: req.tenantId, userId: u._id, person: next });
   await audit(req, 'staff.desk_assigned', 'User', u._id, `Gave the ${u.role} desk (${u.loginId}) to ${next.name}${prev && prev.name !== next.name ? `, who takes over from ${prev.name}` : ''}`);
-  res.json({ id: u._id, name: u.name, personId: next._id, code: next.staffId });
+  res.json({ id: u._id, name: u.name, personId: next._id, code: next.staffId, email: u.email, ...told });
 });
 
 const own = async (req) => {

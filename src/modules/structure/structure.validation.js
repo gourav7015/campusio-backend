@@ -10,13 +10,13 @@ export const classWindows = z.array(z.object({ classId: objectId, startDate: dat
   .refine((w) => w.endDate > w.startDate, { message: 'A class must end after it starts', path: ['endDate'] }))
   .max(20)
   .refine((a) => new Set(a.map((w) => w.classId)).size === a.length, { message: 'A class can only be listed once' });
-export const yearBody = z.object({ name: z.string().trim().min(3), startDate: date, endDate: date, isCurrent: z.boolean().optional(), classWindows: classWindows.optional() })
+export const yearBody = z.object({ name: z.string().trim().max(100).min(3), startDate: date, endDate: date, isCurrent: z.boolean().optional(), classWindows: classWindows.optional() })
   .refine((y) => y.endDate > y.startDate, { message: 'End date must be after start date', path: ['endDate'] });
 export const rolloverBody = z.object({
   fromYearId: objectId, name: z.string().trim().min(3).max(30), startDate: date, endDate: date,
   copySections: z.boolean().default(true), copyOfferings: z.boolean().default(true), copyTeachers: z.boolean().default(false), // teachers are assigned by hand for the new year unless asked for
 }).refine((y) => y.endDate > y.startDate, { message: 'End date must be after start date', path: ['endDate'] });
-export const yearPatch = z.object({ name: z.string().trim().min(3), startDate: date, endDate: date, classWindows }).partial();
+export const yearPatch = z.object({ name: z.string().trim().max(100).min(3), startDate: date, endDate: date, classWindows }).partial();
 
 // Only LKG, UKG and Class 1-12 exist. The level is derived from the name, so it is not accepted from the client.
 export const classBody = z.object({ name: z.preprocess(canonicalGrade, z.enum(GRADE_NAMES, { errorMap: () => ({ message: 'Choose LKG, UKG, a class from 1 to 12, or a Class 11 or 12 stream' }) })) });
@@ -54,10 +54,10 @@ export const settingsBody = z.object({
   }).partial(),
   passwordFormat: z.string().max(80).refine((f) => f === '' || PASSWORD_FORMAT_RE.test(f), 'Use tokens such as {NAME4}{DDMMYYYY}, plus letters, digits or @ # _ -').refine((f) => f === '' || /\{(NAME4|NAME3|name4|DDMMYYYY|DDMM|YYYY|YY|PHONE4)\}/.test(f), 'Include at least one token, or leave it empty for random passwords'),
   admissionFormat: z.string().refine((f) => /\{SEQ:\d\}/.test(f), 'Must contain {SEQ:n}, e.g. ADM{YYYY}{SEQ:4}'),
-  leaveBalances: z.object({ casual: z.number().min(0), sick: z.number().min(0), earned: z.number().min(0), other: z.number().min(0) }).partial(),
+  leaveBalances: z.object({ casual: z.number().min(0).max(366), sick: z.number().min(0).max(366), earned: z.number().min(0).max(366), other: z.number().min(0) .max(366)}).partial(),
   leaveRules: z.object({ teaching: z.object({ maxDays: z.number().int().min(0).max(365), noticeDays: z.number().int().min(0).max(60), halfDay: z.boolean() }).partial(), nonTeaching: z.object({ maxDays: z.number().int().min(0).max(365), noticeDays: z.number().int().min(0).max(60), halfDay: z.boolean() }).partial() }).partial(),
   transportLeaveApprover: z.enum(['officer', 'admin']),
-  staffLeaveBalances: z.object({ casual: z.number().min(0), sick: z.number().min(0), earned: z.number().min(0), other: z.number().min(0) }).partial(),
+  staffLeaveBalances: z.object({ casual: z.number().min(0).max(366), sick: z.number().min(0).max(366), earned: z.number().min(0).max(366), other: z.number().min(0) .max(366)}).partial(),
   staffAttendance: z.object({
     shiftStart: time, shiftEnd: time, graceMinutes: z.number().int().min(0).max(120), fullDayHours: z.number().min(1).max(16), halfDayHours: z.number().min(0.5).max(12),
     checkInOpensBeforeMinutes: z.number().int().min(0).max(600), checkInClosesAtShiftEnd: z.boolean(),
@@ -66,9 +66,9 @@ export const settingsBody = z.object({
   statutory: z.object({
     pf: z.object({ enabled: z.boolean(), employeeRate: z.number().min(0).max(30), employerRate: z.number().min(0).max(30), wageCeiling: z.number().min(0).max(10_000_000) }).partial(),
     esi: z.object({ enabled: z.boolean(), employeeRate: z.number().min(0).max(10), employerRate: z.number().min(0).max(10), grossCeiling: z.number().min(0).max(10_000_000) }).partial(),
-    pt: z.object({ enabled: z.boolean(), slabs: z.array(z.object({ upTo: z.number().min(0), amount: z.number().min(0).max(100000) })).min(1).max(8) }).partial(),
+    pt: z.object({ enabled: z.boolean(), slabs: z.array(z.object({ upTo: z.number().min(0).max(1_000_000_000), amount: z.number().min(0).max(100000) })).min(1).max(8) }).partial(),
   }).partial(),
   showAttendanceVsPerformance: z.boolean(),
   studentCanEditProfile: z.array(z.enum(['phone', 'address', 'email'])).optional(), // no longer used: students never edit their own details (the class teacher does)
-  schoolName: z.string(),
+  schoolName: z.string().max(150),
 }).partial();

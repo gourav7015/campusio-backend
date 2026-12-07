@@ -36,6 +36,7 @@ describe('Class structure: subjects per class, teachers assigned by hand, and ga
     const tgap = (await api().get('/api/teacher/dashboard').set(W.teacher1.h)).body.classGaps;
     expect(tgap).toEqual([{ sectionId: W.sec8A._id, section: 'Class 8 A', subjectsWithoutTeacher: ['Science'], noSubjects: false }]); // the class teacher sees it
     // a teacher is assigned by hand, and the gap in 8A closes
+    expect((await api().patch('/api/school/teachers/' + W.t2.teacher._id).set(W.h).send({ subjects: ['Science'] })).status).toBe(200);
     const asg = await api().post('/api/school/teaching-assignments').set(W.h).send({ teacherId: W.t2.teacher._id, sectionId: W.sec8A._id, subject: 'Science' });
     expect(asg.status).toBe(201);
     expect((await api().get('/api/teacher/dashboard').set(W.teacher1.h)).body.classGaps).toEqual([]);

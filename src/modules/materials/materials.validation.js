@@ -17,5 +17,5 @@ export const listQuery = z.object({
   from: date.optional(), to: date.optional(), yearId: id.optional(),
 });
 export const studentQuery = z.object({
-  subjectId: id.optional(), chapter: z.string().optional(), type: z.enum(materialTypes).optional(), teacherId: id.optional(), q: z.string().optional(), from: date.optional(), yearId: id.optional(),
+  subjectId: id.optional(), chapter: z.string().max(100).optional(), type: z.enum(materialTypes).optional(), teacherId: id.optional(), q: z.string().max(100).optional(), from: date.optional(), yearId: id.optional(),
 });

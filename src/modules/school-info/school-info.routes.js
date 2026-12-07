@@ -9,7 +9,7 @@ import { removeFileBytes } from '../../services/files.js';
 const text = (n) => z.string().trim().max(n).optional();
 const date = z.string().refine(isDateStr, 'Use YYYY-MM-DD');
 const profileBody = z.object({
-  tagline: text(160), about: text(4000), address: text(300), phone: text(30), email: z.string().trim().email().or(z.literal('')).optional(), website: text(120), board: text(60), affiliationNo: text(40), established: text(10),
+  tagline: text(160), about: text(4000), address: text(300), phone: text(30), email: z.string().trim().max(254).email().or(z.literal('')).optional(), website: text(120), board: text(60), affiliationNo: text(40), established: text(10),
   principalName: text(80), principalMessage: text(2000), sections: z.array(z.object({ title: z.string().trim().min(2).max(80), body: text(2000) })).max(20).optional(),
 });
 const licenseBody = z.object({

@@ -22,5 +22,5 @@ export const listQuery = z.object({
   status: z.enum(STATUSES).optional(), open: z.enum(['true', 'false']).optional(), // open=true: anything not resolved or closed
   priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(), category: category.optional(),
   q: z.string().trim().max(100).optional(), mine: z.enum(['true', 'false']).optional(), schoolId: id.optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(30), skip: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(100).default(30), skip: z.coerce.number().int().min(0).max(100000).default(0),
 });

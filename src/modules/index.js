@@ -43,6 +43,7 @@ import { readRoutes as schoolInfoRead, adminRoutes as schoolInfoAdmin } from './
 import { adminRoutes as privacyAdmin } from './privacy/privacy.routes.js';
 import { adminRoutes as authAdmin } from './auth/auth.admin.routes.js';
 import { adminRoutes as documentSettingsAdmin } from './document-settings/document-settings.routes.js';
+import { teacherRoutes as classDeskTeacher, adminRoutes as classDeskAdmin } from './class-desk/class-desk.routes.js';
 import { teacherRoutes as classLifeTeacher, studentRoutes as classLifeStudent, adminRoutes as classLifeAdmin } from './class-life/class-life.routes.js';
 import { teacherRoutes as schedTeacher, studentRoutes as schedStudent, adminRoutes as schedAdmin } from './scheduling/scheduling.routes.js';
 import subAdminRoutes from './sub-admins/sub-admins.routes.js';
@@ -56,11 +57,11 @@ import { leaveDeskRoutes } from './staff-leave/staff-leave.routes.js';
 /** School Admin portal (and Super Admin acting on a chosen school). */
 const adminRouters = [
   at('/helpdesk', ticketRequester('platform')), at('/queries', ticketHandler('school')), employeesAdmin,
-  subAdminRoutes, schedAdmin, classLifeAdmin, approvalRoutes, schoolInfoRead, schoolInfoAdmin, documentSettingsAdmin, authAdmin, privacyAdmin, adminTools, staffRoutes, structureRoutes, studentsRoutes, teachersRoutes, assignmentsRoutes, timetableRoutes, attendanceAdmin, leaveAdmin, leaveGrantsAdmin, housesAdmin,
+  subAdminRoutes, schedAdmin, classLifeAdmin, classDeskAdmin, approvalRoutes, schoolInfoRead, schoolInfoAdmin, documentSettingsAdmin, authAdmin, privacyAdmin, adminTools, staffRoutes, structureRoutes, studentsRoutes, teachersRoutes, assignmentsRoutes, timetableRoutes, attendanceAdmin, leaveAdmin, leaveGrantsAdmin, housesAdmin,
   homeworkAdmin, materialsAdmin, examsAdmin, commsAdmin, payrollAdmin, supportStaffAdmin, staffAttendanceAdmin, staffLeaveAdmin, insightRoutes,
 ];
 /** Teacher portal: every query is scoped server-side to the teacher's own active assignments. */
-const teacherRouters = [at('/tickets', ticketRequester('platform')), at('/queries', ticketRequester('school')), schedTeacher, classLifeTeacher, schoolInfoRead, selfRoutes('teacher'), teacherPortal, attendanceTeacher, leaveTeacher, housesTeacher, homeworkTeacher, materialsTeacher, examsTeacher, commsTeacher, payrollTeacher];
+const teacherRouters = [at('/tickets', ticketRequester('platform')), at('/queries', ticketRequester('school')), schedTeacher, classLifeTeacher, classDeskTeacher, schoolInfoRead, selfRoutes('teacher'), teacherPortal, attendanceTeacher, leaveTeacher, housesTeacher, homeworkTeacher, materialsTeacher, examsTeacher, commsTeacher, payrollTeacher];
 /** Student portal: every query is scoped server-side to the signed-in student's own records. */
 const studentRouters = [paymentsStudent, at('/tickets', ticketRequester('platform')), schedStudent, classLifeStudent, schoolInfoRead, transportStudent, financeStudent, selfRoutes('student'), studentPortal, attendanceStudent, homeworkStudent, materialsStudent, examsStudent, commsStudent];
 

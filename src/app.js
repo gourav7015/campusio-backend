@@ -5,7 +5,7 @@ import helmet from 'helmet';
 import cors from 'cors';
 import mongoose from 'mongoose';
 import { config } from './core/config.js';
-import { requestId, accessLog, errorHandler, notFoundHandler, requestTimeout, apiVersionAlias } from './core/http.js';
+import { requestId, accessLog, errorHandler, notFoundHandler, requestTimeout, apiVersionAlias, bodyLimits } from './core/http.js';
 import { authenticate } from './middleware/auth.js';
 import { rejectOperatorKeys, noStore } from './middleware/sanitize.js';
 import rateLimit from 'express-rate-limit';
@@ -24,7 +24,7 @@ export function createApp() {
   app.use(cors({ origin: config.corsOrigin, credentials: false, exposedHeaders: ['x-request-id', 'content-disposition'], maxAge: 86400 })); // maxAge: the browser remembers the permission check for a day, so it is not repeated before every call
   // the payment gateway's webhook is signed over the exact bytes it sent, so keep them for that one address
   app.use(express.json({ limit: '2mb', verify: (req, _res, buf) => { if (req.originalUrl.startsWith('/api/payments/webhook') || req.originalUrl.startsWith('/api/v1/payments/webhook')) req.rawBody = buf; } }));
-  app.use('/api', noStore, rejectOperatorKeys, idempotency);
+  app.use('/api', bodyLimits, noStore, rejectOperatorKeys, idempotency);
   app.use(accessLog);
 
   // liveness: process is up; readiness: database reachable
